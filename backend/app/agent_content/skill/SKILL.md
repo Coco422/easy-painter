@@ -21,7 +21,7 @@ Use the connected Easy Painter MCP tools. Tool prefixes depend on the host; disc
 - Before a paid call, preserve the exact arguments and a new stable `request_id` in the agent's task state. Set `max_cost` to the quoted cost within the user's authorization. Never silently increase it after a price change or limit error.
 - If submission times out or the response is lost, repeat **the same tool and all original arguments including request_id**. Do not generate a replacement ID for an unknown outcome. A reused ID with different arguments is a conflict, not permission to try a new paid request.
 - On a 429 flood-protection error, stop sending requests and pause before retrying the original call with the same request_id and arguments.
-- Once a job_id is known, call `get_job(job_id)` at the returned polling interval. Resume polling on later turns; connection loss does not cancel or refund a running job.
+- Once a job_id is known, wait the returned `poll_after_seconds` before calling `get_job(job_id)`, including the first query. The server recommends 10 seconds initially, 15 seconds once the task has waited 30 seconds, and 30 seconds after 120 seconds; follow each new response rather than polling at a fixed interval. Terminal jobs return null: stop polling. Wait quietly between checks and only update the user on meaningful status changes, completion or an error. Resume polling on later turns; connection loss does not cancel or refund a running job.
 - Failed jobs refund the reserved credits to the account. A new paid retry after a confirmed failure needs a fresh ID and the user's existing or renewed authorization. Stop on insufficient balance, permission, budget or expiry errors and explain the action needed.
 
 ## Deliver

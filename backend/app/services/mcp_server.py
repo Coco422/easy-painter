@@ -40,7 +40,7 @@ def build_mcp_server():
     resource = get_settings().mcp_public_url or 'http://127.0.0.1:8000/api/mcp'
     u = urlsplit(resource)
     origin = f'{u.scheme}://{u.netloc}'
-    server = MCPServer('Easy Painter', instructions='Generate and edit one image per request using the user’s existing credits. Call list_models and estimate_cost first. Use a stable request_id and explicit max_cost; poll get_job after submission. Never retry an unknown outcome with a new request_id.',
+    server = MCPServer('Easy Painter', instructions='Generate and edit one image per request using the user’s existing credits. Call list_models and estimate_cost first. Use a stable request_id and explicit max_cost. Wait the returned poll_after_seconds before every get_job, including the first query; null means terminal, stop polling. Keep user updates focused on actual status changes and completion. Never retry an unknown outcome with a new request_id.',
                        token_verifier=Verifier(), auth=AuthSettings(issuer_url=AnyHttpUrl(origin), resource_server_url=AnyHttpUrl(resource), validate_token_resource=True))
     read = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
     write = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True)
@@ -79,19 +79,19 @@ def build_mcp_server():
     def generate_image(prompt: Annotated[str, Field(min_length=1, max_length=32000)], model: str,
                        request_id: Annotated[str, Field(min_length=1, max_length=128)],
                        max_cost: Annotated[int, Field(strict=True, ge=0)], size: str = 'auto') -> dict:
-        """Submit ONE paid image within the user's authorized budget. Keep request_id AND all parameters unchanged when retrying. Returns job_id immediately; poll get_job. Never invent a new request_id for an unknown outcome."""
+        """Submit ONE paid image within the user's authorized budget. Keep request_id AND all parameters unchanged when retrying. Returns job_id immediately; wait poll_after_seconds before querying get_job. Never invent a new request_id for an unknown outcome."""
         return execute('jobs:create', lambda db, grant, user: agent_tools.submit(db, get_redis(), grant.id, prompt=prompt, model=model, size=size, request_id=request_id, max_cost=max_cost))
 
     @server.tool(annotations=write)
     def edit_image(source_job_id: str, prompt: Annotated[str, Field(min_length=1, max_length=32000)], model: str,
                    request_id: Annotated[str, Field(min_length=1, max_length=128)],
                    max_cost: Annotated[int, Field(strict=True, ge=0)], size: str = 'auto') -> dict:
-        """Submit ONE paid revision from an owned, unexpired job image. Requires jobs:read and jobs:create. Original stays intact. Uses model redrawing, not masks/layer editing. No external URLs or local files. Poll get_job; retry only the exact same request_id and parameters."""
+        """Submit ONE paid revision from an owned, unexpired job image. Requires jobs:read and jobs:create. Original stays intact. Uses model redrawing, not masks/layer editing. No external URLs or local files. Wait poll_after_seconds before querying get_job; retry only the exact same request_id and parameters."""
         return execute('jobs:create', lambda db, grant, user: agent_tools.submit(db, get_redis(), grant.id, prompt=prompt, model=model, size=size, request_id=request_id, max_cost=max_cost, source_job_id=source_job_id))
 
     @server.tool(annotations=read)
     def get_job(job_id: str) -> dict:
-        """Read an owned job's status, billing and result. Free. An image_url is a narrow 5-minute download capability, revoked with this connection and bounded by original media expiry; fetch a fresh URL through this tool when needed."""
+        """Read an owned job's status, billing and result. Free. Wait poll_after_seconds before the next query: 10s initially, 15s after 30s elapsed, 30s after 120s; null means the job is terminal, stop polling. An image_url is a narrow 5-minute download capability, revoked with this connection and bounded by original media expiry; fetch a fresh URL through this tool when needed."""
         return execute('jobs:read', lambda db, grant, user: agent_tools.job_result(db, grant.id, job_id))
 
     hosts = [u.netloc] + (['127.0.0.1:*', 'localhost:*'] if get_settings().app_env != 'production' else [])

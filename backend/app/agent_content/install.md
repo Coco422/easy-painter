@@ -58,11 +58,13 @@ Clients must support remote HTTP MCP and OAuth; cloud-hosted clients cannot reac
 - Free: `list_models`, `get_balance`, `estimate_cost(model,size,editing)`, `get_job(job_id)`.
 - Paid: `generate_image(prompt,model,size,request_id,max_cost)` and `edit_image(source_job_id,prompt,model,size,request_id,max_cost)`; one image per request.
 - Prices depend on enabled models and user-group pricing. Never hardcode prices. There is no daily spending limit or per-minute generation quota on the website, API or MCP, including existing connections. Short burst protection still rejects abnormal request floods. Each paid request checks the account balance, the connection’s per-job cap and max_cost; final failures refund reserved credits.
-- Persist exact arguments and request_id before paid submission. For unknown results replay the identical call; once a job ID is returned, poll get_job. Do not create another paid request just because generation is slow.
+- Persist exact arguments and request_id before paid submission. For unknown results replay the identical call. Once a job ID is returned, wait the returned poll_after_seconds before the first get_job and between subsequent queries: 10 seconds initially, 15 seconds after 30 seconds elapsed, and 30 seconds after 120 seconds. Terminal jobs return null; stop polling. Avoid repetitive user updates while waiting. Do not create another paid request just because generation is slow.
 - The connection page shows active grants by default, with 10 entries per page and inactive/all filters. It displays creation times and connection IDs so same-name grants can be distinguished. You can lower/increase the per-job cap or revoke a grant. Revocation blocks future calls, refresh and result links, but does not cancel already accepted jobs.
 - First release: text-to-image, editing owned/unexpired generated images, status and balance. No arbitrary image URLs, local upload, SVG/PPTX conversion, data charts or browser-local canvas access.
 
 ## Troubleshooting
+
+If public Markdown documentation works in a browser but a Python default client receives an empty 403, retry the read-only document request using a truthful application User-Agent such as `easy-painter-client/1.0`. This helps identify an upstream User-Agent restriction; these public documents do not require passwords or OAuth tokens. Do not weaken OAuth or site-wide protection to fetch documentation.
 
 401: authorization/access expired or revoked; reconnect or refresh using the client. 403: missing scope or budget exceeded. 402: account credits insufficient. 409: request ID reused with different parameters. 429: request flood protection; pause before retrying the original request, preserving its ID and arguments. Do not auto-increase budgets or use a new request ID to evade these errors.
 

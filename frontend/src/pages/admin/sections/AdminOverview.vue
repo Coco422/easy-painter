@@ -72,8 +72,9 @@ function healthDetail(key: string, item: Record<string, unknown>) {
 
 function formatDuration(seconds: number | null) {
   if (seconds === null || !Number.isFinite(seconds)) return '-'
-  if (seconds < 60) return `${Math.round(seconds)}s`
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`
+  const rounded = Math.round(seconds)
+  if (rounded < 60) return `${rounded}s`
+  if (rounded < 3600) return `${Math.floor(rounded / 60)}m ${rounded % 60}s`
   return `${(seconds / 3600).toFixed(1)}h`
 }
 
@@ -189,7 +190,9 @@ onBeforeUnmount(stopAutoRefresh)
           <NCard size="small"><NStatistic label="任务量" :value="overview.total_jobs"><template #suffix><small>{{ windowLabel }}</small></template></NStatistic></NCard>
           <NCard size="small"><NStatistic label="交付成功率" :value="overview.success_rate" suffix="%" /></NCard>
           <NCard size="small"><NStatistic label="进行中" :value="liveJobs"><template #suffix><small>{{ overview.queued_jobs }} 排队 / {{ overview.processing_jobs }} 执行</small></template></NStatistic></NCard>
-          <NCard size="small"><NStatistic label="P50 / P95" :value="formatDuration(overview.p50_seconds)"><template #suffix><small>{{ formatDuration(overview.p95_seconds) }}</small></template></NStatistic></NCard>
+          <NCard size="small"><NStatistic label="执行 P50 / P95（含失败）" :value="formatDuration(overview.p50_seconds)"><template #suffix><small>{{ formatDuration(overview.p95_seconds) }}</small></template></NStatistic></NCard>
+          <NCard size="small"><NStatistic label="平均绘图耗时" :value="formatDuration(overview.avg_generation_seconds)"><template #suffix><small>{{ overview.generation_duration_samples }} 个成功样本</small></template></NStatistic><p class="duration-caption">开始执行 → 完成</p></NCard>
+          <NCard size="small"><NStatistic label="平均总耗时（含排队）" :value="formatDuration(overview.avg_total_seconds)"><template #suffix><small>{{ overview.total_duration_samples }} 个成功样本</small></template></NStatistic><p class="duration-caption">提交任务 → 完成</p></NCard>
           <NCard size="small"><NStatistic label="退款" :value="overview.refunded_credits"><template #suffix><small>{{ overview.refund_count }} 笔</small></template></NStatistic></NCard>
           <NCard size="small"><NStatistic label="活跃用户" :value="overview.active_users" /></NCard>
         </div>
@@ -232,8 +235,9 @@ onBeforeUnmount(stopAutoRefresh)
 
 <style scoped>
 .overview-actions { display: flex; align-items: center; gap: 10px; }
-.overview-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+.overview-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
 .overview-kpis small { margin-left: 7px; color: var(--text-muted); font-size: 10px; font-weight: 500; }
+.duration-caption { margin: 8px 0 0; color: var(--text-muted); font-size: 11px; }
 .overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .overview-grid + .overview-grid { margin-top: 16px; }
 .overview-card-title { display: inline-flex; align-items: center; gap: 8px; }
@@ -245,7 +249,7 @@ onBeforeUnmount(stopAutoRefresh)
 .error-ranking span { overflow: hidden; color: var(--text-secondary); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .error-ranking strong { color: var(--error); font: 600 12px/1.5 var(--font-mono); }
 .health-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; color: var(--text-muted); font-size: 11px; }
-@media (max-width: 1180px) { .overview-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1180px) { .overview-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 820px) { .overview-grid { grid-template-columns: 1fr; } .overview-actions { align-items: stretch; flex-direction: column; } }
 @media (max-width: 560px) { .overview-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .health-summary { align-items: flex-start; flex-direction: column; } }
 </style>

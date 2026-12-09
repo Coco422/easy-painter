@@ -276,6 +276,10 @@ export interface AdminOverview {
   success_rate: number
   p50_seconds: number | null
   p95_seconds: number | null
+  avg_generation_seconds: number | null
+  avg_total_seconds: number | null
+  generation_duration_samples: number
+  total_duration_samples: number
   refunded_credits: number
   refund_count: number
   active_users: number

@@ -44,6 +44,7 @@ from app.services.billing import adjust_user_credits
 from app.services.job_lifecycle import mark_generation_failed
 from app.services.media_lifecycle import enqueue_deletion, enqueue_job_reference_cleanup
 from app.services.health import collect_admin_health
+from app.services.auth_sessions import as_utc
 from app.services.redis_client import get_redis
 from app.services.reference_images import ReferenceImageValidationError, validate_reference_image
 from app.services.group_policy import resolve_user_policy
@@ -88,6 +89,10 @@ class AdminOverviewResponse(BaseModel):
     success_rate: float
     p50_seconds: float | None = None
     p95_seconds: float | None = None
+    avg_generation_seconds: float | None = None
+    avg_total_seconds: float | None = None
+    generation_duration_samples: int = 0
+    total_duration_samples: int = 0
     refunded_credits: int
     refund_count: int
     active_users: int
@@ -105,6 +110,13 @@ def _percentile(values: list[float], percentile: float) -> float | None:
     upper = min(lower + 1, len(ordered) - 1)
     fraction = index - lower
     return round(ordered[lower] + (ordered[upper] - ordered[lower]) * fraction, 2)
+
+
+def _duration_seconds(start: datetime | None, end: datetime | None) -> float | None:
+    if start is None or end is None:
+        return None
+    seconds = (as_utc(end) - as_utc(start)).total_seconds()
+    return seconds if seconds >= 0 else None
 
 
 @admin_router.get("/admin/overview", response_model=AdminOverviewResponse)
@@ -133,6 +145,15 @@ def admin_overview(
         max(0.0, (job.finished_at - job.started_at).total_seconds())
         for job in jobs
         if job.started_at and job.finished_at
+    ]
+    generation_durations = [
+        seconds for job in succeeded
+        if _duration_seconds(job.created_at, job.started_at) is not None
+        if (seconds := _duration_seconds(job.started_at, job.finished_at)) is not None
+    ]
+    total_durations = [
+        seconds for job in succeeded
+        if (seconds := _duration_seconds(job.created_at, job.finished_at)) is not None
     ]
     refunds = db.scalars(
         select(CreditTransaction).where(
@@ -168,6 +189,10 @@ def admin_overview(
         success_rate=round(len(succeeded) / terminal_count * 100, 2) if terminal_count else 0.0,
         p50_seconds=_percentile(durations, 0.5),
         p95_seconds=_percentile(durations, 0.95),
+        avg_generation_seconds=round(sum(generation_durations) / len(generation_durations), 2) if generation_durations else None,
+        avg_total_seconds=round(sum(total_durations) / len(total_durations), 2) if total_durations else None,
+        generation_duration_samples=len(generation_durations),
+        total_duration_samples=len(total_durations),
         refunded_credits=sum(transaction.amount for transaction in refunds),
         refund_count=len(refunds),
         active_users=len({job.user_id for job in jobs if job.user_id}),

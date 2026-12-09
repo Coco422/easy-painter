@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.api import routes
 from app.core.config import get_settings
 from app.models.agent import AgentUsage
-from app.models.generation_job import GenerationJob
+from app.models.generation_job import GenerationJob, JobStatus
 from app.models.user import User
 from app.schemas.job import CreateJobRequest
 from app.services import agent_auth as auth
@@ -26,6 +26,15 @@ def owned_job(db: Session, user_id: str, job_id: str) -> GenerationJob:
     if not row or row.user_id != user_id or row.deleted_at:
         raise HTTPException(404, '任务不存在。')
     return row
+
+
+def poll_after_seconds(job: GenerationJob) -> int | None:
+    if job.status not in {JobStatus.QUEUED, JobStatus.PROCESSING}:
+        return None
+    elapsed = max(0, (utcnow() - auth.as_utc(job.created_at)).total_seconds())
+    if elapsed < 30:
+        return 10
+    return 15 if elapsed < 120 else 30
 
 
 def estimate(db: Session, user: User, model: str, size: str = 'auto', *, editing: bool = False) -> dict:
@@ -54,7 +63,9 @@ def submit(db: Session, redis_client, grant_id: str, *, prompt: str, model: str,
     previous = db.scalar(select(AgentUsage).where(AgentUsage.grant_id == grant.id, AgentUsage.request_key == request_id))
     if previous:
         if previous.request_digest != request_digest: raise HTTPException(409, '此 request_id 已用于不同参数。')
-        return {'job_id': previous.job_id, 'replayed': True, 'next_action': 'get_job'}
+        job = db.get(GenerationJob, previous.job_id)
+        return {'job_id': previous.job_id, 'status': job.status.value if job else 'unknown', 'replayed': True, 'next_action': 'get_job',
+                'poll_after_seconds': poll_after_seconds(job) if job else None}
     reference = None
     if source_job_id:
         job = owned_job(db, user.id, source_job_id)
@@ -75,7 +86,7 @@ def submit(db: Session, redis_client, grant_id: str, *, prompt: str, model: str,
     key = f'agent:{grant.id}:{auth.digest(request_id)}'
     result = routes.create_generation_job(routes.ParsedCreateJobPayload(payload, reference), key, db, redis_client,
                                           get_settings(), user, agent_context=(grant.id, request_id, request_digest, max_cost))
-    return {**result.model_dump(mode='json'), 'next_action': 'get_job', 'poll_after_seconds': 3}
+    return {**result.model_dump(mode='json'), 'next_action': 'get_job', 'poll_after_seconds': 10}
 
 
 def job_result(db: Session, grant_id: str, job_id: str) -> dict:
@@ -86,7 +97,7 @@ def job_result(db: Session, grant_id: str, job_id: str) -> dict:
     result = {key: getattr(detail, key) for key in ['job_id', 'status', 'prompt', 'model', 'size', 'credit_cost', 'billing_status', 'error_message', 'media_state']}
     result['media_expires_at'] = detail.media_expires_at.isoformat() if detail.media_expires_at else None
     result['website_url'] = auth.origin_url() + '/history'
-    result['poll_after_seconds'] = 3 if detail.status in ['queued', 'processing'] else None
+    result['poll_after_seconds'] = poll_after_seconds(job)
     if routes._job_has_available_media(job):
         expires = min(utcnow() + timedelta(minutes=5), auth.as_utc(grant.expires_at))
         if job.media_expires_at: expires = min(expires, auth.as_utc(job.media_expires_at))

@@ -131,6 +131,33 @@ def test_discovery_and_credential_separation(env):
         assert r.status_code==401 and 'resource_metadata=' in r.headers['www-authenticate']
     c=connect(e)
     assert e.client.get('/api/v1/agent/connections',headers={'Authorization':'Bearer '+c.tokens['access_token']}).status_code==401
+
+
+def test_polling_backoff_uses_task_age_survives_replays_and_stops_at_terminal_states(env, monkeypatch):
+    e = env
+    c = connect(e)
+    submitted = value(submit(e, c, 'backoff'))
+    assert submitted['poll_after_seconds'] == 10
+    job = e.db.get(GenerationJob, submitted['job_id'])
+    now = auth_sessions.utcnow()
+    monkeypatch.setattr(agent_tools, 'utcnow', lambda: now)
+    for elapsed, expected in [(-5, 10), (0, 10), (29.999, 10), (30, 15), (119.999, 15), (120, 30), (3600, 30)]:
+        job.created_at = now - timedelta(seconds=elapsed)
+        job.status = JobStatus.QUEUED if elapsed < 30 else JobStatus.PROCESSING
+        e.db.commit()
+        detail = value(rpc(e, c, 'get_job', {'job_id': job.id}))
+        assert detail['poll_after_seconds'] == expected
+        replay = value(submit(e, c, 'backoff'))
+        assert replay['job_id'] == job.id and replay['replayed']
+        assert replay['poll_after_seconds'] == expected
+    for status in [JobStatus.SUCCEEDED, JobStatus.FAILED]:
+        job.status = status
+        e.db.commit()
+        assert value(rpc(e, c, 'get_job', {'job_id': job.id}))['poll_after_seconds'] is None
+        replay = value(submit(e, c, 'backoff'))
+        assert replay['poll_after_seconds'] is None and replay['status'] == status.value
+    assert e.db.scalar(select(func.count()).select_from(GenerationJob)) == 1
+    assert e.db.scalar(select(func.count()).select_from(JobCharge)) == 1
     assert value(rpc(e,c,'list_models'))['models'][0]['credit_cost']==5
 
 
@@ -227,6 +254,9 @@ def test_edit_and_download_owner_expiry_and_revocation(env,monkeypatch):
 
 def test_document_links_and_skill_archive(env):
     r=env.client.get('/mcp/install.md');assert r.status_code==200 and RESOURCE in r.text and '{{' not in r.text
+    for path in ['/mcp/install.md', '/llms.txt', '/llms-full.txt', '/mcp/skill/SKILL.md']:
+        response = env.client.get(path, headers={'User-Agent': 'Python-urllib/3.13'})
+        assert response.status_code == 200, 'public documentation must not require browser login or block Python clients in the application'
     source=env.client.get('/mcp/skill/SKILL.md').content
     with ZipFile(io.BytesIO(env.client.get('/mcp/easy-painter-skill.zip').content)) as z:
         assert z.namelist()==['easy-painter/SKILL.md'] and z.read('easy-painter/SKILL.md')==source

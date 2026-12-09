@@ -29,4 +29,4 @@ Model-generated diagrams may need human correction. No guarantee of scientific c
 
 ## Reliable agent behavior
 
-Discover models and quote costs; stay within user authorization. Preserve exact arguments and a stable request_id before paid calls. Retry unknown submissions with those same arguments; poll known jobs. Do not increase max_cost or switch request IDs to bypass errors. Deliver preview/download information and report failure/refund accurately. Do not expose long-lived credentials.
+Discover models and quote costs; stay within user authorization. Preserve exact arguments and a stable request_id before paid calls. Retry unknown submissions with those same arguments; poll known jobs only after waiting poll_after_seconds, including the first query. The interval grows from 10 to 15 to 30 seconds with task age; null means terminal, stop polling. Keep user updates focused on real status changes or completion. Do not increase max_cost or switch request IDs to bypass errors. Deliver preview/download information and report failure/refund accurately. Do not expose long-lived credentials.
