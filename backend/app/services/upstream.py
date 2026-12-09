@@ -5,8 +5,13 @@ import logging
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
+from urllib.parse import quote
 
 import httpx
+from PIL import Image
+
+from app.services.model_pricing import size_pricing_tier
+from app.services.nano_banana import is_nano_banana_3
 
 
 logger = logging.getLogger(__name__)
@@ -67,7 +72,17 @@ class UpstreamImageClient:
         if reference_image and reference_images:
             raise ValueError("Pass either reference_image or reference_images, not both.")
         images = reference_images or ([reference_image] if reference_image else [])
-        if images:
+        is_gemini = is_nano_banana_3(model)
+        if is_gemini:
+            api_root = base_url.rstrip("/").removesuffix("/v1")
+            endpoint = f"{api_root}/v1beta/models/{quote(model, safe='')}:generateContent"
+            request_kwargs = {
+                "headers": headers,
+                "json": self._gemini_payload(
+                    prompt=prompt, size=str(request_payload["size"]), images=images,
+                ),
+            }
+        elif images:
             field_name = "image[]" if self._is_doubao_seedream(model) and len(images) > 1 else "image"
             files = [(field_name, (item.filename, BytesIO(item.image_bytes), item.content_type)) for item in images]
             endpoint = f"{base_url.rstrip('/')}/images/edits"
@@ -88,13 +103,13 @@ class UpstreamImageClient:
         except httpx.TimeoutException as exc:
             raise UpstreamServiceError(
                 "生成服务响应超时，请稍后再试。",
-                retryable=True,
+                retryable=not is_gemini or isinstance(exc, httpx.ConnectTimeout),
                 failover_safe=isinstance(exc, httpx.ConnectTimeout),
             ) from exc
         except httpx.HTTPError as exc:
             raise UpstreamServiceError(
                 "生成服务暂时不可用，请稍后再试。",
-                retryable=True,
+                retryable=not is_gemini or isinstance(exc, httpx.ConnectError),
                 failover_safe=isinstance(exc, httpx.ConnectError),
             ) from exc
 
@@ -136,6 +151,9 @@ class UpstreamImageClient:
             )
             raise UpstreamServiceError("生成请求未能完成，请稍后调整提示词再试。", retryable=False, failover_safe=True)
 
+        if is_gemini:
+            return self._gemini_result(response, model=model, size=str(request_payload["size"]))
+
         try:
             response_payload = response.json()
             image_data = response_payload["data"][0]
@@ -173,6 +191,57 @@ class UpstreamImageClient:
                 "size": request_payload["size"],
             },
         )
+
+    @staticmethod
+    def _gemini_payload(
+        *, prompt: str, size: str, images: list[ReferenceImageForUpstream],
+    ) -> dict[str, Any]:
+        parts: list[dict[str, Any]] = [{"text": prompt}]
+        parts.extend({
+            "inlineData": {
+                "mimeType": image.content_type,
+                "data": base64.b64encode(image.image_bytes).decode("ascii"),
+            },
+        } for image in images)
+        image_config = {"imageSize": size_pricing_tier(size).upper()}
+        if size != "auto":
+            width, height = (int(value) for value in size.split("x"))
+            ratios = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
+            image_config["aspectRatio"] = min(
+                ratios, key=lambda ratio: abs(width / height - int(ratio.split(":")[0]) / int(ratio.split(":")[1])),
+            )
+        return {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"], "imageConfig": image_config},
+        }
+
+    def _gemini_result(self, response: httpx.Response, *, model: str, size: str) -> GeneratedImageResult:
+        # A successful HTTP response may already be billed. Missing/invalid image
+        # data must fail and refund, rather than automatically paying for a replay.
+        try:
+            payload = response.json()
+            for candidate in payload.get("candidates", []):
+                for part in candidate.get("content", {}).get("parts", []):
+                    if part.get("thought"):
+                        continue
+                    inline = part.get("inlineData") or part.get("inline_data")
+                    if not inline:
+                        continue
+                    image_bytes = base64.b64decode(inline["data"], validate=True)
+                    content_type = self._content_type_for_bytes(image_bytes)
+                    if content_type == "application/octet-stream":
+                        raise ValueError("Unsupported image data")
+                    with Image.open(BytesIO(image_bytes)) as image:
+                        image.verify()
+                    return GeneratedImageResult(
+                        image_bytes=image_bytes,
+                        content_type=content_type,
+                        revised_prompt=None,
+                        provider_meta={"model": model, "size": size, "source_type": "gemini_inline_data"},
+                    )
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
+            raise UpstreamServiceError("生成服务返回了无法识别的图像数据，请调整后重试。", retryable=False) from exc
+        raise UpstreamServiceError("生成服务未返回图像，请调整提示词或参考图后重试。", retryable=False)
 
     def _generation_payload(
         self,

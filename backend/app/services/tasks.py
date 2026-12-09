@@ -29,6 +29,7 @@ from app.services.reference_images import job_reference_images
 from app.services.storage import MinioStorageService, StorageError
 from app.services.upstream import ReferenceImageForUpstream, UpstreamImageClient, UpstreamServiceError
 from app.services.model_pricing import size_pricing_tier
+from app.services.nano_banana import is_nano_banana_3
 
 
 configure_logging()
@@ -98,9 +99,9 @@ def _generate_with_failover(
         if last_error:
             raise last_error
 
-    # 4K is an explicitly paid, provider-specific capability. Never silently
-    # send it to the ordinary 1K channel when the dedicated route is missing.
-    if size_pricing_tier(job.size) == "4k":
+    # GPT-style 4K needs an explicit paid route. Nano Banana handles its native
+    # 4K tier on the bound provider, without using an ordinary GPT 1K channel.
+    if size_pricing_tier(job.size) == "4k" and not is_nano_banana_3(job.model):
         raise UpstreamServiceError(
             "当前模型的 4K 专用渠道不可用，请稍后选择 1K 或 2K。",
             retryable=False,

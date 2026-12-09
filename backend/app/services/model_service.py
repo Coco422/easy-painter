@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.models.model_config import ModelConfig
 from app.models.upstream_provider import UpstreamProvider
 from app.services.model_pricing import size_pricing_tier
+from app.services.nano_banana import NANO_BANANA_3_SIZES, is_nano_banana_3
 
 
 OPENAI_GPT_IMAGE_STANDARD_SIZES = [
@@ -63,6 +64,10 @@ def has_configured_size_route_for_model(
 
 def _public_model_sizes(model_id: str, configured_sizes: list[str] | None, settings=None) -> list[str]:
     sizes = list(configured_sizes or [])
+    if is_nano_banana_3(model_id):
+        if sizes:
+            return [size for size in sizes if size in NANO_BANANA_3_SIZES] or ["auto"]
+        return list(NANO_BANANA_3_SIZES)
     if not model_id.startswith("gpt-image-2"):
         return sizes
 

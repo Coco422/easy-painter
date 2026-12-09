@@ -63,6 +63,7 @@ from app.services.model_pricing import (
     size_pricing_tier,
 )
 from app.services.job_lifecycle import mark_generation_failed
+from app.services.nano_banana import is_nano_banana_3
 from app.services.media_lifecycle import enqueue_deletion
 from app.api.media_routes import job_media_url
 from app.services.health import collect_core_health
@@ -328,7 +329,8 @@ def create_generation_job(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="当前模型不支持该尺寸，请切换尺寸或模型。",
         )
-    if size_pricing_tier(payload.size) == "4k" and not has_configured_size_route_for_model(
+    needs_4k_route = size_pricing_tier(payload.size) == "4k" and not is_nano_banana_3(payload.model)
+    if needs_4k_route and not has_configured_size_route_for_model(
         payload.model, "4k", size=payload.size, settings=settings,
     ):
         raise HTTPException(

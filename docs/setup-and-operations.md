@@ -25,7 +25,9 @@ cp .env.example .env
 OpenAI GPT Image 2 的尺寸校验遵循官方上限：宽高必须是 16 的倍数，最长边不超过 3840px，长短边比例不超过 3:1，总像素在 655,360–8,294,400 之间；高于 2560×1440 的尺寸属于 experimental。前台只展示模型实际配置并且符合上述上限的尺寸。
 部分绘图模型生成时间可能达到 30 到 600 秒，生产环境的 `UPSTREAM_TIMEOUT_SECONDS` 应保持在 700 左右。
 
-需要同时接入多个 OpenAI 兼容渠道时，可在 `.env` 设置 `ADDITIONAL_UPSTREAMS_JSON`。默认只新增不存在的渠道和模型，不覆盖现有数据库配置；设置 `SYNC_PUBLIC_MODELS_FROM_ENV=true` 后会更新环境中配置的模型并停用未列出的模型，但不会删除历史记录。公共模型 ID 在数据库中全局唯一。备用映射可复用公共模型 ID，并设置 `fallback_for` 指向该模型，这样只保留一个前台选项。`route_for_sizes` 可配置 `1k`、`2k`、`4k` 尺寸路由；4K 请求只会调用标记了 `route_for_sizes:["4k"]` 的已验证渠道，缺少该渠道时直接失败并退款，不会静默降级到普通渠道。两个渠道使用同一 `base_url` 时必须使用不同的 `name` 和各自的 API Key。渠道凭证仅放在私有 `.env`，不能提交。渠道返回 `/v1/models` 不代表每个模型都兼容本站调用的 `/images/generations` 和 `/images/edits`，需要分别实测生成和参考图编辑；渠道价格也不自动换算为本站丝数。
+ggwk1 Nano Banana 3 的 Gemini 调用适配、1K/2K/4K 计费、渠道权限检查及增量启用命令见 [Nano Banana 3 接入与计费](nano-banana-3.md)。
+
+需要同时接入多个 OpenAI 兼容渠道时，可在 `.env` 设置 `ADDITIONAL_UPSTREAMS_JSON`。默认只新增不存在的渠道和模型，不覆盖现有数据库配置；设置 `SYNC_PUBLIC_MODELS_FROM_ENV=true` 后会更新环境中配置的模型并停用未列出的模型，但不会删除历史记录。公共模型 ID 在数据库中全局唯一。备用映射可复用公共模型 ID，并设置 `fallback_for` 指向该模型，这样只保留一个前台选项。`route_for_sizes` 可配置 `1k`、`2k`、`4k` 尺寸路由；GPT Image 的 4K 请求只会调用标记了 `route_for_sizes:["4k"]` 的已验证渠道，缺少该渠道时直接失败并退款，不会静默降级到普通渠道。两个渠道使用同一 `base_url` 时必须使用不同的 `name` 和各自的 API Key。渠道凭证仅放在私有 `.env`，不能提交。渠道返回 `/v1/models` 不代表每个模型都兼容本站调用的图片或 Gemini 接口，需要分别实测生成和参考图编辑；渠道价格也不自动换算为本站丝数。
 
 示例：
 
