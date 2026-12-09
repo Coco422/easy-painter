@@ -100,6 +100,8 @@ onBeforeUnmount(() => { observer?.disconnect(); clear() })
 <template>
   <span ref="frame" class="protected-image">
     <img v-if="allowed && objectUrl && !failed" :src="objectUrl" :alt="alt"
+      decoding="async"
+      :fetchpriority="eager ? 'high' : undefined"
       :role="preview ? 'button' : undefined" :tabindex="preview ? 0 : undefined"
       :aria-label="preview ? `${alt || '图片'}，放大查看` : undefined"
       :title="preview ? '点击放大，支持滚轮缩放与拖动' : undefined"

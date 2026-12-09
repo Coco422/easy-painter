@@ -10,8 +10,9 @@ import {
   RefreshCw,
   X,
 } from 'lucide-vue-next'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 
+import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { compareSemver, type ReleaseInfo } from '@/lib/release'
 import {
   APP_RELEASES,
@@ -26,10 +27,7 @@ type CheckState = 'idle' | 'checking' | 'current' | 'update' | 'ahead' | 'none' 
 const open = ref(false)
 const checkState = ref<CheckState>('idle')
 const remoteRelease = ref<RemoteReleaseInfo | null>(null)
-const triggerRef = ref<HTMLButtonElement | null>(null)
-const dialogRef = ref<HTMLElement | null>(null)
 let requestController: AbortController | null = null
-let previousBodyOverflow = ''
 
 const localReleases = APP_RELEASES.filter((release) => release.version !== 'Unreleased')
 const latestVersion = computed(() => remoteRelease.value?.version ?? '')
@@ -60,51 +58,22 @@ const checkMessage = computed(() => {
   return ''
 })
 
-function releaseTypeClass(type: string) {
-  if (type === '新增') return 'is-added'
-  if (type === '修复') return 'is-fixed'
-  if (type === '调整') return 'is-changed'
-  if (type === '安全') return 'is-security'
-  if (type === '文档') return 'is-documentation'
-  return 'is-improved'
+function releaseTypeClasses(type: string) {
+  if (type === '新增') return 'bg-success-soft text-success'
+  if (type === '修复') return 'bg-error-soft text-error'
+  if (type === '调整') return 'bg-accent-soft text-accent-strong'
+  if (type === '安全') return 'bg-[#a07052]/15 text-[#c88652]'
+  if (type === '文档') return 'bg-[#746997]/15 text-[#9488bd]'
+  return 'bg-hover text-muted'
+}
+
+function openDialog() {
+  open.value = true
+  void checkForUpdates()
 }
 
 function closeDialog() {
   open.value = false
-  nextTick(() => triggerRef.value?.focus())
-}
-
-function trapFocus(event: KeyboardEvent) {
-  if (event.key !== 'Tab' || !dialogRef.value) return
-  const focusable = Array.from(dialogRef.value.querySelectorAll<HTMLElement>(
-    'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
-  ))
-  if (focusable.length === 0) return
-  const first = focusable[0]
-  const last = focusable[focusable.length - 1]
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault()
-    last.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault()
-    first.focus()
-  }
-}
-
-function handleKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    closeDialog()
-    return
-  }
-  trapFocus(event)
-}
-
-async function openDialog() {
-  open.value = true
-  await nextTick()
-  dialogRef.value?.focus()
-  void checkForUpdates()
 }
 
 async function checkForUpdates() {
@@ -132,514 +101,192 @@ async function checkForUpdates() {
   }
 }
 
-watch(open, (isOpen) => {
-  if (isOpen) {
-    previousBodyOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    window.addEventListener('keydown', handleKeydown)
-  } else {
-    document.body.style.overflow = previousBodyOverflow
-    window.removeEventListener('keydown', handleKeydown)
-  }
-})
-
 onBeforeUnmount(() => {
   requestController?.abort()
-  document.body.style.overflow = previousBodyOverflow
-  window.removeEventListener('keydown', handleKeydown)
 })
 </script>
 
 <template>
-  <button ref="triggerRef" type="button" class="version-trigger" title="查看版本更新" @click="openDialog">
+  <button
+    type="button"
+    class="relative inline-flex h-8 items-center gap-1.5 rounded-sm px-2 font-mono text-[11.5px] font-semibold text-muted transition-colors hover:bg-hover hover:text-primary"
+    title="查看版本更新"
+    @click="openDialog"
+  >
     <GitCommitHorizontal :size="14" aria-hidden="true" />
     <span>{{ APP_VERSION }}</span>
-    <i v-if="hasNewVersion" aria-label="有新版本" />
+    <span
+      v-if="hasNewVersion"
+      class="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-success"
+      aria-label="有新版本"
+    />
   </button>
 
-  <Teleport to="body">
-    <Transition name="version-dialog">
-      <div v-if="open" class="version-dialog-backdrop" @click.self="closeDialog">
-        <section
-          ref="dialogRef"
-          class="version-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="version-dialog-title"
-          tabindex="-1"
-        >
-          <header class="version-dialog-header">
-            <div>
-              <p class="version-dialog-kicker">Release history</p>
-              <h2 id="version-dialog-title">版本更新</h2>
-              <span>发布说明由仓库根目录 CHANGELOG.md 统一维护。</span>
-            </div>
-            <button type="button" aria-label="关闭版本更新" @click="closeDialog"><X :size="18" /></button>
-          </header>
-
-          <div class="version-summary-grid">
-            <div class="version-summary-card">
-              <small>当前构建</small>
-              <strong>{{ APP_VERSION }}</strong>
-            </div>
-            <div class="version-summary-card">
-              <div class="version-latest-label">
-                <small>最新正式版</small>
-                <button type="button" :disabled="checkState === 'checking'" @click="checkForUpdates">
-                  <RefreshCw :size="12" :class="{ spinning: checkState === 'checking' }" aria-hidden="true" />
-                  {{ checkState === 'checking' ? '检查中' : '重新检查' }}
-                </button>
-              </div>
-              <strong>{{ latestVersionLabel }}</strong>
-            </div>
-          </div>
-
-          <div
-            v-if="checkMessage"
-            class="version-check-result"
-            :class="`is-${checkState}`"
-            role="status"
-            aria-live="polite"
-          >
-            <LoaderCircle v-if="checkState === 'checking'" :size="15" class="spinning" aria-hidden="true" />
-            <ArrowUpCircle v-else-if="checkState === 'update'" :size="15" aria-hidden="true" />
-            <CheckCircle2 v-else-if="checkState === 'current'" :size="15" aria-hidden="true" />
-            <Info v-else-if="checkState === 'ahead' || checkState === 'none'" :size="15" aria-hidden="true" />
-            <AlertCircle v-else :size="15" aria-hidden="true" />
-            <span>{{ checkMessage }}</span>
-            <a
-              v-if="checkState === 'update' && remoteRelease"
-              :href="remoteRelease.url"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              查看 Release <ExternalLink :size="12" aria-hidden="true" />
-            </a>
-          </div>
-          <p v-if="remoteRelease && !remoteRelease.hasFormattedNotes" class="version-notes-warning">
-            远端发布说明未使用 CHANGELOG 条目格式，因此时间线继续展示当前构建内置记录。
+  <BaseDialog
+    :open="open"
+    aria-labelledby="version-dialog-title"
+    panel-class="version-dialog-surface"
+    @close="closeDialog"
+  >
+    <section
+      class="flex max-h-[min(780px,90dvh)] w-[min(720px,94vw)] flex-col overflow-hidden rounded-xl border border-border-strong bg-surface shadow-lg"
+    >
+      <!-- Header -->
+      <header class="flex items-start justify-between gap-4 border-b border-border px-6 py-5">
+        <div>
+          <p class="m-0 font-mono text-[10.5px] font-semibold tracking-[0.12em] text-accent-strong uppercase">
+            Release History
           </p>
-          <p class="version-check-note">仅只读检查 GitHub Releases，不会下载文件或自动升级；部署新版本时应同时更新前后端。</p>
+          <h2 id="version-dialog-title" class="mt-1 mb-0 font-display text-[22px] font-semibold text-primary">
+            版本更新日志
+          </h2>
+          <p class="mt-1 mb-0 text-[12.5px] text-muted">
+            发布说明由仓库根目录 CHANGELOG.md 统一维护。
+          </p>
+        </div>
+        <button
+          type="button"
+          class="grid h-8 w-8 shrink-0 place-items-center rounded-full text-secondary transition-colors hover:bg-hover hover:text-primary"
+          aria-label="关闭版本更新"
+          @click="closeDialog"
+        >
+          <X :size="18" aria-hidden="true" />
+        </button>
+      </header>
 
-          <div class="version-timeline" aria-label="版本记录">
-            <article v-for="release in releases" :key="release.version" class="version-release">
-              <span class="version-timeline-dot" aria-hidden="true" />
-              <header>
-                <strong>{{ release.version }}</strong>
-                <time v-if="release.date">{{ release.date }}</time>
-                <span v-if="release.version === latestVersion" class="version-badge is-latest">最新</span>
-                <span v-if="release.version === APP_VERSION" class="version-badge">当前</span>
-              </header>
-              <ul>
-                <li v-for="(item, index) in release.items" :key="`${release.version}-${index}`">
-                  <span class="release-type" :class="releaseTypeClass(item.type)">{{ item.type }}</span>
-                  <p>{{ item.content }}</p>
-                </li>
-              </ul>
-            </article>
+      <!-- Summary Tiles -->
+      <div class="grid grid-cols-1 gap-3 px-6 pt-5 sm:grid-cols-2">
+        <div class="rounded-md border border-border bg-elevated/70 px-4 py-3">
+          <small class="block text-[11.5px] text-muted">当前构建</small>
+          <strong class="mt-1 block truncate font-mono text-[16px] font-bold text-primary">
+            {{ APP_VERSION }}
+          </strong>
+        </div>
+        <div class="rounded-md border border-border bg-elevated/70 px-4 py-3">
+          <div class="flex items-center justify-between gap-2">
+            <small class="text-[11.5px] text-muted">最新正式版</small>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 border-0 bg-transparent p-0 text-[11px] font-medium text-accent-strong transition-opacity hover:underline disabled:opacity-50"
+              :disabled="checkState === 'checking'"
+              @click="checkForUpdates"
+            >
+              <RefreshCw :size="11.5" :class="{ 'animate-spin': checkState === 'checking' }" aria-hidden="true" />
+              {{ checkState === 'checking' ? '检查中' : '重新检查' }}
+            </button>
           </div>
-
-          <footer class="version-dialog-footer">
-            <a :href="`${REPOSITORY_URL}/blob/main/CHANGELOG.md`" target="_blank" rel="noopener noreferrer">
-              完整更新日志 <ExternalLink :size="13" aria-hidden="true" />
-            </a>
-            <a :href="`${REPOSITORY_URL}/blob/main/ROADMAP.md`" target="_blank" rel="noopener noreferrer">
-              Roadmap <ExternalLink :size="13" aria-hidden="true" />
-            </a>
-          </footer>
-        </section>
+          <strong class="mt-1 block truncate font-mono text-[16px] font-bold text-primary">
+            {{ latestVersionLabel }}
+          </strong>
+        </div>
       </div>
-    </Transition>
-  </Teleport>
+
+      <!-- Status Result -->
+      <div class="px-6 pt-3">
+        <div
+          v-if="checkMessage"
+          role="status"
+          aria-live="polite"
+          class="flex flex-wrap items-center gap-2 rounded-md border px-3.5 py-2 text-[12px]"
+          :class="checkState === 'update' || checkState === 'current'
+            ? 'border-success/30 bg-success-soft text-success'
+            : checkState === 'error'
+              ? 'border-error/30 bg-error-soft text-error'
+              : 'border-border bg-elevated text-secondary'"
+        >
+          <LoaderCircle v-if="checkState === 'checking'" :size="14" class="shrink-0 animate-spin" aria-hidden="true" />
+          <ArrowUpCircle v-else-if="checkState === 'update'" :size="14" class="shrink-0" aria-hidden="true" />
+          <CheckCircle2 v-else-if="checkState === 'current'" :size="14" class="shrink-0" aria-hidden="true" />
+          <Info v-else-if="checkState === 'ahead' || checkState === 'none'" :size="14" class="shrink-0" aria-hidden="true" />
+          <AlertCircle v-else :size="14" class="shrink-0" aria-hidden="true" />
+          <span class="min-w-0 flex-1 font-medium">{{ checkMessage }}</span>
+          <a
+            v-if="checkState === 'update' && remoteRelease"
+            :href="remoteRelease.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex shrink-0 items-center gap-1 font-semibold underline"
+          >
+            查看 Release
+            <ExternalLink :size="12" aria-hidden="true" />
+          </a>
+        </div>
+
+        <p v-if="remoteRelease && !remoteRelease.hasFormattedNotes" class="mt-2 mb-0 text-[11.5px] text-accent-strong">
+          远端发布说明未使用 CHANGELOG 条目格式，时间线继续展示内置记录。
+        </p>
+        <p class="mt-2 mb-0 text-[11.5px] text-muted">
+          仅只读检查 GitHub Releases，不会下载文件或自动升级；部署新版本时应同步更新前后端。
+        </p>
+      </div>
+
+      <!-- Scrollable Timeline -->
+      <div class="mt-4 flex-1 overflow-y-auto px-6 pb-4 pl-9" aria-label="版本记录">
+        <article
+          v-for="(release, relIdx) in releases"
+          :key="release.version"
+          class="relative border-l border-border pb-6 pl-5 last:pb-1"
+        >
+          <span
+            class="absolute top-1.5 -left-[5px] h-2.5 w-2.5 rounded-full border-2 border-surface shadow-[0_0_0_1px_var(--border)]"
+            :class="relIdx === 0 ? 'bg-accent' : 'bg-muted'"
+            aria-hidden="true"
+          />
+          <header class="flex flex-wrap items-center gap-2">
+            <strong class="font-mono text-[13.5px] font-bold text-primary">{{ release.version }}</strong>
+            <time v-if="release.date" class="font-mono text-[11.5px] text-muted">{{ release.date }}</time>
+            <span
+              v-if="release.version === latestVersion"
+              class="rounded-full bg-success-soft px-2 py-0.5 text-[10px] font-semibold text-success"
+            >
+              最新
+            </span>
+            <span
+              v-if="release.version === APP_VERSION"
+              class="rounded-full border border-border-accent bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent-strong"
+            >
+              当前
+            </span>
+          </header>
+          <ul class="mt-2.5 mb-0 grid list-none gap-2 p-0">
+            <li
+              v-for="(item, index) in release.items"
+              :key="`${release.version}-${index}`"
+              class="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5"
+            >
+              <span
+                class="mt-0.5 inline-flex min-w-[34px] justify-center rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                :class="releaseTypeClasses(item.type)"
+              >
+                {{ item.type }}
+              </span>
+              <p class="m-0 text-[12.5px] leading-relaxed text-secondary">{{ item.content }}</p>
+            </li>
+          </ul>
+        </article>
+      </div>
+
+      <!-- Footer -->
+      <footer class="flex items-center justify-end gap-4 border-t border-border bg-surface px-6 py-3.5 text-[12px] text-muted">
+        <a
+          :href="`${REPOSITORY_URL}/blob/main/CHANGELOG.md`"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-1 transition-colors hover:text-accent-strong"
+        >
+          完整更新日志
+          <ExternalLink :size="12.5" aria-hidden="true" />
+        </a>
+        <a
+          :href="`${REPOSITORY_URL}/blob/main/ROADMAP.md`"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-1 transition-colors hover:text-accent-strong"
+        >
+          Roadmap
+          <ExternalLink :size="12.5" aria-hidden="true" />
+        </a>
+      </footer>
+    </section>
+  </BaseDialog>
 </template>
-
-<style scoped>
-.version-trigger {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-muted);
-  font: 600 11px/1 var(--font-mono);
-  white-space: nowrap;
-  transition: color 160ms, border-color 160ms, background 160ms;
-}
-
-.version-trigger:hover,
-.version-trigger:focus-visible {
-  border-color: var(--border);
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.version-trigger i {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--success);
-}
-
-.version-dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgba(5, 5, 6, 0.72);
-  backdrop-filter: blur(6px);
-}
-
-.version-dialog {
-  display: flex;
-  flex-direction: column;
-  width: min(720px, 100%);
-  max-height: min(780px, calc(100vh - 48px));
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-surface);
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.28);
-  outline: none;
-}
-
-.version-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 22px 22px 0;
-}
-
-.version-dialog-kicker {
-  margin: 0 0 7px;
-  color: var(--accent);
-  font: 600 10px/1 var(--font-mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.version-dialog-header h2 {
-  margin: 0;
-  color: var(--text-primary);
-  font-family: var(--font-display);
-  font-size: 22px;
-}
-
-.version-dialog-header span {
-  display: block;
-  margin-top: 6px;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.version-dialog-header > button {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 auto;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-muted);
-  transition: color 160ms, border-color 160ms, background 160ms;
-}
-
-.version-dialog-header > button:hover,
-.version-dialog-header > button:focus-visible {
-  border-color: var(--border-accent);
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.version-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  padding: 18px 22px 0;
-}
-
-.version-summary-card {
-  min-width: 0;
-  padding: 12px 13px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-elevated);
-}
-
-.version-summary-card small {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.version-summary-card strong {
-  display: block;
-  margin-top: 5px;
-  overflow: hidden;
-  color: var(--text-primary);
-  font: 700 15px/1.3 var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.version-latest-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.version-latest-label button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 10px;
-}
-
-.version-latest-label button:hover:not(:disabled),
-.version-latest-label button:focus-visible {
-  color: var(--accent);
-}
-
-.version-check-result {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 34px;
-  margin: 10px 22px 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-
-.version-check-result > span {
-  min-width: 0;
-  flex: 1;
-}
-
-.version-check-result.is-update,
-.version-check-result.is-current {
-  border-color: rgba(74, 143, 102, 0.22);
-  background: var(--success-soft);
-  color: var(--success);
-}
-
-.version-check-result.is-error {
-  border-color: rgba(180, 72, 72, 0.2);
-  background: var(--error-soft);
-  color: var(--error);
-}
-
-.version-check-result a {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-  color: inherit;
-  font-weight: 700;
-}
-
-.version-check-result a:hover,
-.version-check-result a:focus-visible {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.version-notes-warning,
-.version-check-note {
-  margin: 9px 22px 0;
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.55;
-}
-
-.version-notes-warning {
-  color: var(--accent-strong);
-}
-
-.version-timeline {
-  min-height: 120px;
-  flex: 1 1 auto;
-  margin-top: 15px;
-  padding: 0 22px 8px 34px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
-}
-
-.version-release {
-  position: relative;
-  padding: 0 0 22px 18px;
-  border-left: 1px solid var(--border);
-}
-
-.version-release:last-child {
-  padding-bottom: 4px;
-}
-
-.version-timeline-dot {
-  position: absolute;
-  top: 5px;
-  left: -5px;
-  width: 9px;
-  height: 9px;
-  border: 2px solid var(--bg-surface);
-  border-radius: 999px;
-  background: var(--text-muted);
-  box-shadow: 0 0 0 1px var(--border);
-}
-
-.version-release:first-child .version-timeline-dot {
-  background: var(--accent);
-}
-
-.version-release > header {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
-.version-release > header strong {
-  color: var(--text-primary);
-  font: 700 13px/1.4 var(--font-mono);
-}
-
-.version-release time {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.version-badge {
-  padding: 2px 5px;
-  border-radius: 3px;
-  background: var(--bg-hover);
-  color: var(--text-muted);
-  font-size: 9px;
-  font-weight: 700;
-}
-
-.version-badge.is-latest {
-  background: var(--success-soft);
-  color: var(--success);
-}
-
-.version-release ul {
-  display: grid;
-  gap: 7px;
-  margin: 10px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.version-release li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 8px;
-}
-
-.version-release li p {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.release-type {
-  min-width: 30px;
-  padding: 2px 5px;
-  border-radius: 3px;
-  background: var(--bg-hover);
-  color: var(--text-muted);
-  font-size: 9px;
-  font-weight: 700;
-  text-align: center;
-}
-
-.release-type.is-added { background: var(--success-soft); color: var(--success); }
-.release-type.is-fixed { background: var(--error-soft); color: var(--error); }
-.release-type.is-changed { background: var(--accent-soft); color: var(--accent); }
-.release-type.is-security { background: rgba(160, 112, 82, 0.12); color: #b87543; }
-.release-type.is-documentation { background: rgba(116, 105, 151, 0.12); color: #8174a7; }
-
-.version-dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 14px;
-  padding: 12px 22px;
-  border-top: 1px solid var(--border);
-}
-
-.version-dialog-footer a {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-muted);
-  font-size: 11px;
-  text-decoration: none;
-}
-
-.version-dialog-footer a:hover,
-.version-dialog-footer a:focus-visible {
-  color: var(--accent);
-}
-
-.spinning { animation: version-spin 800ms linear infinite; }
-@keyframes version-spin { to { transform: rotate(360deg); } }
-
-.version-dialog-enter-active,
-.version-dialog-leave-active { transition: opacity 160ms cubic-bezier(0.25, 0.46, 0.45, 0.94); }
-.version-dialog-enter-active .version-dialog,
-.version-dialog-leave-active .version-dialog { transition: transform 160ms cubic-bezier(0.25, 0.46, 0.45, 0.94); }
-.version-dialog-enter-from,
-.version-dialog-leave-to { opacity: 0; }
-.version-dialog-enter-from .version-dialog,
-.version-dialog-leave-to .version-dialog { transform: translateY(6px); }
-
-@media (max-width: 620px) {
-  .version-trigger { min-height: 28px; padding-inline: 6px; font-size: 10px; }
-  .version-dialog-backdrop { align-items: end; padding: 0; }
-  .version-dialog { width: 100%; max-height: 88vh; border-right: 0; border-bottom: 0; border-left: 0; border-radius: 6px 6px 0 0; }
-  .version-dialog-header { padding: 18px 16px 0; }
-  .version-summary-grid { padding: 16px 16px 0; }
-  .version-check-result, .version-notes-warning, .version-check-note { margin-inline: 16px; }
-  .version-timeline { padding-right: 16px; padding-left: 27px; }
-  .version-dialog-footer { padding-inline: 16px; }
-}
-
-@media (max-width: 390px) {
-  .version-summary-grid { grid-template-columns: 1fr; }
-  .version-dialog-header h2 { font-size: 20px; }
-  .version-check-result { align-items: flex-start; flex-wrap: wrap; }
-  .version-check-result a { width: 100%; padding-left: 22px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .version-trigger,
-  .version-dialog-header > button,
-  .version-dialog-enter-active,
-  .version-dialog-leave-active,
-  .version-dialog-enter-active .version-dialog,
-  .version-dialog-leave-active .version-dialog { transition: none; }
-  .spinning { animation: none; }
-}
-</style>

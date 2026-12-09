@@ -1,0 +1,245 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import * as vue from 'vue'
+import * as canvas from '../src/lib/canvas/model.ts'
+import { compileComponent, compileModule, renderer, node, all, textOf } from './helpers/vue-renderer.mjs'
+
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await vue.nextTick() }
+const component = value => ({ __esModule: true, default: value })
+const icon = () => vue.h('svg')
+
+function mountFeed() {
+  const route = vue.reactive({ query: {} })
+  const authState = vue.reactive({ token: 'token' })
+  const requests = [], observations = []
+  const modules = {
+    vue: { ...vue, vModelText: {} }, 'lucide-vue-next': new Proxy({}, { get: () => icon }),
+    'vue-router': { useRoute: () => route, useRouter: () => ({ replace() {} }) },
+    '@/lib/auth': { authState },
+    '@/lib/api': {
+      fetchInspirations: params => new Promise((resolve, reject) => requests.push({ params, resolve, reject })),
+      fetchInspirationCategories: async () => [],
+    },
+    '@/components/GenerationStatsTicker.vue': component(() => vue.h('span')),
+    '@/components/InspirationDetailModal.vue': component(() => vue.h('span')),
+    '@/components/InspirationGrid.vue': component({ props: ['items'], setup: props => () => vue.h('div', null, props.items.map(item => vue.h('span', { 'data-item': item.id }))) }),
+  }
+  const Page = compileComponent(new URL('../src/pages/InspirationPage.vue', import.meta.url), modules, {
+    Error,
+    window: { addEventListener() {}, removeEventListener() {} },
+    IntersectionObserver: class { observe(element) { observations.push(element) } unobserve() {} disconnect() {} },
+  })
+  const app = renderer.createApp(Page)
+  app.component('router-link', { setup: (_, { slots }) => () => vue.h('a', null, slots.default?.()) })
+  const root = node('root')
+  app.mount(root)
+  const click = async label => { all(root).find(n => n.tag === 'button' && textOf(n).trim() === label).props.onClick(); await flush() }
+  return { app, route, authState, requests, observations, root, click, ids: () => all(root).filter(n => n.props['data-item']).map(n => n.props['data-item']) }
+}
+
+const feed = ids => ({ items: ids.map(id => ({ id })), total: ids.length })
+
+test('rapid feed filters discard stale success and failure responses without blocking the new request', async () => {
+  const view = mountFeed()
+  try {
+    await view.click('社区作品')
+    assert.equal(view.requests.length, 2)
+    assert.equal(view.requests[1].params.source, 'community-curated')
+    view.requests[1].resolve(feed(['new']))
+    await flush()
+    view.requests[0].resolve(feed(['old']))
+    await flush()
+    assert.deepEqual(view.ids(), ['new'])
+    await view.click('灵感收录')
+    await view.click('全部')
+    view.requests[2].reject(new Error('stale error'))
+    view.requests[3].resolve(feed(['all']))
+    await flush()
+    assert.deepEqual(view.ids(), ['all'])
+    assert.doesNotMatch(textOf(view.root), /stale error/)
+  } finally { view.app.unmount() }
+})
+
+test('feed restores URL filters, reports loading errors and retries without declaring an empty gallery', async () => {
+  const view = mountFeed()
+  try {
+    view.route.query = { q: '山水', source: 'admin-imported', category: '山', sort: 'featured' }
+    await flush()
+    const request = view.requests.at(-1)
+    assert.equal(request.params.q, '山水')
+    assert.equal(request.params.category, '山')
+    assert.equal(request.params.sort, 'featured')
+    request.reject(new Error('offline'))
+    await flush()
+    assert.match(textOf(view.root), /offline/)
+    assert.doesNotMatch(textOf(view.root), /灵感画廊正在建设中/)
+    await view.click('重试加载')
+    view.requests.at(-1).resolve(feed(['recovered']))
+    await flush()
+    assert.deepEqual(view.ids(), ['recovered'])
+    view.authState.token = ''
+    await flush()
+    assert.equal(view.requests.at(-1).params.offset, 0)
+  } finally { view.app.unmount() }
+})
+
+function mountDialog() {
+  const open = vue.ref(false), suspend = vue.ref(false), escape = vue.ref(true)
+  const closes = []
+  const Dialog = compileComponent(new URL('../src/components/ui/BaseDialog.vue', import.meta.url), { vue }, {
+    HTMLDialogElement: class {},
+  })
+  const root = node('root')
+  const app = renderer.createApp({ setup: () => () => vue.h(Dialog, {
+    open: open.value, suspendModal: suspend.value, closeOnEscape: escape.value,
+    'onUpdate:open': value => { open.value = value; closes.push(value) },
+  }, () => vue.h('button', null, 'inside')) })
+  app.mount(root)
+  const dialog = all(root).find(n => n.tag === 'dialog')
+  let modal = false
+  const events = []
+  Object.assign(dialog, {
+    open: false,
+    matches: () => modal,
+    showModal() { this.open = true; modal = true },
+    show() { this.open = true; modal = false },
+    close() { this.open = false; modal = false; events.push(() => this.props.onClose()) },
+  })
+  return { app, open, suspend, escape, dialog, closes, events }
+}
+
+test('native details dialog can suspend for image preview and restore modality without closing its owner', async () => {
+  const view = mountDialog()
+  try {
+    view.open.value = true
+    await flush()
+    assert.equal(view.dialog.matches(':modal'), true)
+    view.suspend.value = true
+    await flush()
+    assert.equal(view.dialog.open, true)
+    assert.equal(view.dialog.matches(':modal'), false)
+    view.events.shift()()
+    assert.deepEqual(view.closes, [])
+    view.suspend.value = false
+    await flush()
+    assert.equal(view.dialog.matches(':modal'), true)
+    view.events.shift()()
+    assert.deepEqual(view.closes, [])
+    view.dialog.close()
+    view.events.shift()()
+    assert.deepEqual(view.closes, [false])
+  } finally { view.app.unmount() }
+})
+
+test('busy native details dialog prevents Escape from desynchronizing the DOM and open state', async () => {
+  const view = mountDialog()
+  try {
+    view.open.value = true
+    view.escape.value = false
+    await flush()
+    let prevented = false
+    view.dialog.props.onCancel({ preventDefault() { prevented = true } })
+    assert.equal(prevented, true)
+    assert.equal(view.dialog.open, true)
+  } finally { view.app.unmount() }
+})
+
+test('canvas global shortcuts and image paste leave an open modal untouched', () => {
+  const handlers = new Map()
+  let modalOpen = true, imports = 0, history = 0
+  class Element { closest() { return false } }
+  const api = compileModule(fs.readFileSync(new URL('../src/composables/useCanvasInteractions.ts', import.meta.url), 'utf8'), {
+    vue, '@/lib/canvas/model': canvas,
+  }, {
+    Element,
+    document: { querySelector: () => modalOpen ? {} : null },
+    window: { addEventListener: (event, handler) => handlers.set(event, handler), removeEventListener() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+  })
+  const project = vue.ref(canvas.newProject('owner'))
+  const item = canvas.newNode('text', { x: 0, y: 0 })
+  project.value.nodes.push(item)
+  const app = renderer.createApp({ setup() {
+    api.useCanvasInteractions({
+      session: { project, selected: vue.ref([item.id]), checkpoint() {}, changed() {}, historyMove() { history++ } },
+      viewport: vue.ref(undefined), onImportImages: async () => { imports++ },
+    })
+    return () => vue.h('div')
+  } })
+  app.mount(node('root'))
+  const event = { target: new Element(), key: 'Delete', preventDefault() {} }
+  try {
+    handlers.get('keydown')(event)
+    handlers.get('keydown')({ ...event, key: 'z', ctrlKey: true })
+    handlers.get('paste')({ ...event, clipboardData: { files: [{ type: 'image/png' }] } })
+    assert.equal(project.value.nodes.length, 1)
+    assert.equal(history, 0)
+    assert.equal(imports, 0)
+    modalOpen = false
+    handlers.get('keydown')(event)
+    assert.equal(project.value.nodes.length, 0)
+  } finally { app.unmount() }
+})
+
+
+test('global confirmations queue requests and cancel all pending work when the host unmounts', async () => {
+  const api = compileModule(fs.readFileSync(new URL('../src/composables/useConfirm.ts', import.meta.url), 'utf8'), { vue })
+  api.registerConfirmHost(true)
+  const first = api.confirmAction({ title: 'first', description: 'first action' })
+  const second = api.confirmAction({ title: 'second', description: 'second action' })
+  assert.equal(api.useConfirmState().active.title, 'first')
+  api.resolveConfirm(true)
+  assert.equal(await first, true)
+  assert.equal(api.useConfirmState().active.title, 'second')
+  const third = api.confirmAction({ title: 'third', description: 'third action' })
+  api.registerConfirmHost(false)
+  assert.equal(await second, false)
+  assert.equal(await third, false)
+  assert.equal(api.useConfirmState().active, null)
+})
+
+test('a delayed favorite cannot replace the next inspiration or leak its error into the new detail', async () => {
+  const item = vue.ref({ id: 'a', title: 'A', prompt: 'A', image_url: '/a' })
+  const pending = []
+  const authState = vue.reactive({ token: 'token', sessionId: 'session' })
+  const modules = {
+    vue, 'lucide-vue-next': new Proxy({}, { get: () => icon }),
+    'vue-router': { useRouter: () => ({ push() {} }) },
+    '@/lib/auth': { authState, fetchImageFile() {} },
+    '@/lib/artworks': {
+      fetchArtwork: async (_, id) => ({ id, is_favorite: false }),
+      setFavorite: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+    },
+    '@/lib/artwork-share': { artworkShare: () => null },
+    '@/lib/image-download': { imageDownloadFilename: id => id },
+    '@/composables/useToast': { toast: { success() {} } },
+    '@/components/ui/BaseDialog.vue': component({ props: ['open'], setup: (props, { slots }) => () => props.open ? vue.h('dialog', null, slots.default?.()) : null }),
+    '@/components/ProtectedImage.vue': component(() => vue.h('span')),
+    '@/components/MediaExpiry.vue': component(() => vue.h('span')),
+  }
+  const Detail = compileComponent(new URL('../src/components/InspirationDetailModal.vue', import.meta.url), modules, {
+    window: { location: { origin: 'https://example.test' }, clearTimeout() {}, addEventListener() {}, removeEventListener() {} },
+  })
+  const root = node('root')
+  const app = renderer.createApp({ setup: () => () => vue.h(Detail, { item: item.value }) })
+  app.mount(root)
+  const favorite = () => all(root).find(n => n.tag === 'button' && textOf(n).trim() === '收藏')
+  try {
+    await flush()
+    favorite().props.onClick()
+    item.value = { ...item.value, id: 'b', title: 'B' }
+    await flush()
+    pending[0].resolve({ id: 'a', is_favorite: true })
+    await flush()
+    assert.equal(favorite().props.disabled, false)
+    assert.equal(all(root).some(n => n.tag === 'button' && textOf(n).trim() === '已收藏'), false)
+    favorite().props.onClick()
+    item.value = { ...item.value, id: 'c', title: 'C' }
+    await flush()
+    pending[1].reject(new Error('previous favorite failed'))
+    await flush()
+    assert.doesNotMatch(textOf(root), /previous favorite failed|收藏失败/)
+    assert.equal(favorite().props.disabled, false)
+  } finally { app.unmount() }
+})

@@ -10,7 +10,7 @@ import * as layout from '../src/lib/image-layout.ts'
 import * as generationSizes from '../src/lib/generation-sizes.ts'
 import * as pricing from '../src/lib/model-pricing.ts'
 import * as quipLibrary from '../src/lib/generation-quips.ts'
-import { compileComponent, compileModule, node, renderer, all, hasClass, textOf, teleportTarget } from './helpers/vue-renderer.mjs'
+import { compileComponent, compileModule, node, renderer, all, hasClass, textOf } from './helpers/vue-renderer.mjs'
 
 const icon = () => vue.h('svg')
 const component = value => ({ __esModule: true, default: value })
@@ -81,9 +81,11 @@ function mount({ live = false, pending = null, jobAge = 60_000 } = {}) {
     '@/lib/creation-versions': versions, '@/lib/media-state': media,
     '@/lib/generation-quips': quipLibrary,
     '@/composables/useMediaClock': { useMediaClock: () => clock },
+    '@/composables/useConfirm': { confirmAction: async () => true },
     '@/composables/useReferenceImages': { useReferenceImages: () => ({ selected: selectedReferences, uploading, getObjectUrl: () => '', releaseObjectUrls() {}, clearSelected: () => { selectedReferences.value = [] }, deselect() {} }) },
     '@/composables/useCreationVersions': { useCreationVersions },
     './ProtectedImage.vue': image, '@/components/ProtectedImage.vue': image, './MediaExpiry.vue': expiry, '@/components/MediaExpiry.vue': expiry,
+    '@/components/ui/BaseDialog.vue': component({ props: ['open'], setup: (props, { slots }) => () => props.open ? vue.h('dialog', null, slots.default?.()) : null }),
     '@/components/ReferenceHistoryDrawer.vue': component(() => vue.h('div')),
     '@/components/ArtworkModal.vue': component(() => vue.h('div')), '@/lib/artworks': {},
   }
@@ -156,7 +158,7 @@ test('new drawing clears content and all presets, keeps generation parameters an
     await view.choose('图中文字', 'en')
     await view.choose('模型', 'm-alt')
     await view.find('size-picker-trigger')[0].props.onClick()
-    all(teleportTarget).find(item => hasClass(item, 'size-option-card') && textOf(item).includes('1280 × 720')).props.onClick()
+    all(view.root).find(item => hasClass(item, 'size-option-card') && textOf(item).includes('1280 × 720')).props.onClick()
     await vue.nextTick()
     view.find('batch-segmented')[0].children.find(item => item.tag === 'button' && textOf(item).includes('4 张')).props.onClick()
     await vue.nextTick()

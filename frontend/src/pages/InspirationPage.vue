@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { LockKeyhole } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { HelpCircle, LockKeyhole, Search, Sparkles, X } from 'lucide-vue-next'
 
+import GenerationStatsTicker from '@/components/GenerationStatsTicker.vue'
 import InspirationDetailModal from '@/components/InspirationDetailModal.vue'
 import InspirationGrid from '@/components/InspirationGrid.vue'
 import { fetchInspirationCategories, fetchInspirations } from '@/lib/api'
@@ -9,21 +11,29 @@ import { authState } from '@/lib/auth'
 import type { InspirationItem } from '@/lib/types'
 
 const GUEST_PREVIEW_LIMIT = 20
+const route = useRoute()
+const router = useRouter()
+
 const items = ref<InspirationItem[]>([])
 const total = ref(0)
 const offset = ref(0)
 const limit = ref(20)
 const loading = ref(true)
 const loadingMore = ref(false)
+const loadError = ref('')
+let feedGeneration = 0
 const hasMore = ref(true)
-const searchQuery = ref('')
-const selectedSource = ref('')
-const selectedCategory = ref('')
-const sortMode = ref<'recent' | 'featured'>('recent')
+const searchQuery = ref(typeof route.query.q === 'string' ? route.query.q : '')
+const selectedSource = ref(typeof route.query.source === 'string' ? route.query.source : '')
+const selectedCategory = ref(typeof route.query.category === 'string' ? route.query.category : '')
+const sortMode = ref<'recent' | 'featured'>(route.query.sort === 'featured' ? 'featured' : 'recent')
 const selectedItem = ref<InspirationItem | null>(null)
 const scrollSentinel = ref<HTMLElement | null>(null)
+const searchInputRef = ref<HTMLInputElement | null>(null)
 const communityTags = ref<string[]>([])
+const showSourceTip = ref(false)
 let scrollObserver: IntersectionObserver | null = null
+
 const isGuest = computed(() => !authState.token)
 const guestRemainingCount = computed(() => Math.max(0, total.value - items.value.length))
 const showGuestGate = computed(() => (
@@ -32,6 +42,20 @@ const showGuestGate = computed(() => (
   && items.value.length >= GUEST_PREVIEW_LIMIT
   && guestRemainingCount.value > 0
 ))
+const hasActiveFilters = computed(() => Boolean(searchQuery.value.trim() || selectedSource.value || selectedCategory.value))
+const selectedIndex = computed(() => (selectedItem.value ? items.value.findIndex((entry) => entry.id === selectedItem.value?.id) : -1))
+const lightboxPositionLabel = computed(() => (
+  selectedIndex.value >= 0 ? `${selectedIndex.value + 1} / ${items.value.length}` : ''
+))
+
+function syncUrlQuery() {
+  const query: Record<string, string> = {}
+  if (searchQuery.value.trim()) query.q = searchQuery.value.trim()
+  if (selectedSource.value) query.source = selectedSource.value
+  if (selectedCategory.value) query.category = selectedCategory.value
+  if (sortMode.value !== 'recent') query.sort = sortMode.value
+  void router.replace({ query })
+}
 
 async function loadMore() {
   if (loadingMore.value || !hasMore.value) return
@@ -39,7 +63,9 @@ async function loadMore() {
     hasMore.value = false
     return
   }
+  const generation = feedGeneration
   loadingMore.value = true
+  loadError.value = ''
   try {
     const requestLimit = isGuest.value
       ? Math.min(limit.value, GUEST_PREVIEW_LIMIT - offset.value)
@@ -47,25 +73,33 @@ async function loadMore() {
     const data = await fetchInspirations({
       offset: offset.value,
       limit: requestLimit,
-      q: searchQuery.value || undefined,
+      q: searchQuery.value.trim() || undefined,
       source: selectedSource.value || undefined,
       category: selectedCategory.value || undefined,
       sort: sortMode.value,
     })
+    if (generation !== feedGeneration) return
     items.value.push(...data.items)
     offset.value += data.items.length
     total.value = data.total
     const reachedGuestLimit = isGuest.value && offset.value >= GUEST_PREVIEW_LIMIT
     hasMore.value = !reachedGuestLimit && data.items.length >= requestLimit && offset.value < data.total
   } catch (error) {
-    console.error('Failed to load inspirations:', error)
+    if (generation === feedGeneration) loadError.value = error instanceof Error ? error.message : '灵感加载失败，请重试。'
   } finally {
-    loadingMore.value = false
-    loading.value = false
+    if (generation === feedGeneration) {
+      loadingMore.value = false
+      loading.value = false
+    }
   }
 }
 
-function resetFeed() {
+function resetFeed(updateUrl = true) {
+  if (updateUrl) syncUrlQuery()
+  feedGeneration += 1
+  loadingMore.value = false
+  selectedItem.value = null
+  total.value = 0
   items.value = []
   offset.value = 0
   hasMore.value = true
@@ -74,6 +108,20 @@ function resetFeed() {
 }
 
 function handleSearch() {
+  resetFeed()
+}
+
+function clearSearch() {
+  searchQuery.value = ''
+  resetFeed()
+  searchInputRef.value?.focus()
+}
+
+function resetAllFilters() {
+  searchQuery.value = ''
+  selectedSource.value = ''
+  selectedCategory.value = ''
+  sortMode.value = 'recent'
   resetFeed()
 }
 
@@ -93,15 +141,50 @@ function handleSortChange(sort: 'recent' | 'featured') {
   resetFeed()
 }
 
-function observeSentinel() {
-  nextTick(() => {
-    if (scrollSentinel.value && scrollObserver) {
-      scrollObserver.observe(scrollSentinel.value)
-    }
-  })
+function selectRelative(delta: number) {
+  const nextIdx = selectedIndex.value + delta
+  if (nextIdx >= 0 && nextIdx < items.value.length) {
+    selectedItem.value = items.value[nextIdx]
+  }
 }
 
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if (
+    !document.querySelector('dialog[open]')
+    && event.key === '/'
+    && !selectedItem.value
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.altKey
+    && !(event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable]'))
+  ) {
+    event.preventDefault()
+    searchInputRef.value?.focus()
+  }
+}
+
+watch(scrollSentinel, (element, previous) => {
+  if (previous) scrollObserver?.unobserve(previous)
+  if (element) scrollObserver?.observe(element)
+}, { flush: 'post' })
+
+watch(() => route.query, (query) => {
+  const q = typeof query.q === 'string' ? query.q : ''
+  const source = typeof query.source === 'string' ? query.source : ''
+  const category = typeof query.category === 'string' ? query.category : ''
+  const sort = query.sort === 'featured' ? 'featured' : 'recent'
+  if (q === searchQuery.value.trim() && source === selectedSource.value && category === selectedCategory.value && sort === sortMode.value) return
+  searchQuery.value = q
+  selectedSource.value = source
+  selectedCategory.value = category
+  sortMode.value = sort
+  resetFeed(false)
+})
+watch(isGuest, () => resetFeed(false))
+
 onBeforeUnmount(() => {
+  feedGeneration += 1
+  window.removeEventListener('keydown', handleGlobalKeydown)
   if (scrollObserver) {
     scrollObserver.disconnect()
     scrollObserver = null
@@ -109,440 +192,297 @@ onBeforeUnmount(() => {
 })
 
 onMounted(() => {
+  window.addEventListener('keydown', handleGlobalKeydown)
   scrollObserver = new IntersectionObserver(
     (entries) => {
-      if (entries[0].isIntersecting && !loadingMore.value && hasMore.value) {
+      if (entries[0]?.isIntersecting && !loadingMore.value && hasMore.value && !loadError.value) {
         void loadMore()
       }
     },
-    { rootMargin: '200px' },
+    { rootMargin: '240px' },
   )
   void loadMore()
-  observeSentinel()
-  fetchInspirationCategories().then(tags => { communityTags.value = tags }).catch(() => {})
+  if (scrollSentinel.value) scrollObserver.observe(scrollSentinel.value)
+  fetchInspirationCategories().then((tags) => { communityTags.value = tags }).catch(() => {})
 })
 </script>
 
 <template>
-  <section class="inspiration-page">
-    <div class="inspiration-header">
-      <h1 class="inspiration-title">社区灵感</h1>
-      <p class="inspiration-subtitle">探索管理员导入或精选收录的永久创作提示词，一键复用</p>
-      <div class="source-explainer" aria-label="内容来源说明">
-        <div>
-          <strong>社区精选</strong>
-          <span>从公开作品中审核收录，独立保存，不受原作清理影响。</span>
+  <section class="mx-auto w-full max-w-[1320px]">
+    <!-- Compact Editorial Header -->
+    <header class="mb-5 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="m-0 font-display text-[28px] font-semibold tracking-[0.015em] text-primary sm:text-[32px]">
+            社区灵感
+          </h1>
+          <button
+            type="button"
+            class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-primary"
+            :aria-expanded="showSourceTip"
+            title="了解社区作品与灵感收录的区别"
+            aria-label="内容来源说明"
+            @click="showSourceTip = !showSourceTip"
+          >
+            <HelpCircle :size="16" aria-hidden="true" />
+          </button>
         </div>
-        <div>
-          <strong>灵感收录</strong>
-          <span>由管理员导入并保存至本站的提示词和创作示例。</span>
-        </div>
+        <p class="mt-1.5 mb-0 text-[13.5px] text-secondary">
+          永久收录的优质创作与提示词，悬停可一键同款复刻或复制。
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <GenerationStatsTicker />
+      </div>
+    </header>
+
+    <!-- Collapsible Source Info (instead of permanent 2-column box) -->
+    <div
+      v-if="showSourceTip"
+      class="mb-4 grid gap-3 rounded-md border border-border-accent/60 bg-surface p-3.5 text-[12.5px] text-secondary shadow-sm sm:grid-cols-2"
+    >
+      <div>
+        <strong class="block text-primary">社区作品</strong>
+        <span class="mt-0.5 block leading-relaxed">创作者公开投稿并经审核收录，独立永久保存，不受原图到期清理影响。</span>
+      </div>
+      <div class="border-t border-border pt-2.5 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-3.5">
+        <strong class="block text-primary">灵感收录</strong>
+        <span class="mt-0.5 block leading-relaxed">由站点精选整理的提示词范例与风格参考，支持一键带入创作台。</span>
       </div>
     </div>
 
-    <div class="inspiration-toolbar">
-      <div class="toolbar-left">
+    <!-- Sticky Explore Toolbar -->
+    <div class="explore-toolbar sticky top-[106px] z-30 md:top-[60px] -mx-2 mb-3 flex flex-wrap items-center justify-between gap-2.5 px-2 py-2.5">
+      <div class="relative min-w-[220px] flex-1 sm:max-w-[380px]">
+        <Search :size="15" class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted" aria-hidden="true" />
         <input
+          ref="searchInputRef"
           v-model="searchQuery"
-          type="text"
-          placeholder="搜索灵感..."
-          class="inspiration-search-input"
+          type="search"
+          placeholder="搜索灵感、风格、提示词…"
+          aria-label="搜索社区灵感"
+          class="h-[38px] w-full rounded-full border border-border bg-surface pr-10 pl-9 text-[13.5px] text-primary shadow-sm outline-none transition-all placeholder:text-muted focus:border-border-accent focus:shadow-[0_0_0_3px_var(--accent-soft)]"
           @keyup.enter="handleSearch"
         />
+        <button
+          v-if="searchQuery"
+          type="button"
+          class="absolute top-1/2 right-2.5 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full text-muted hover:bg-hover hover:text-primary"
+          aria-label="清空搜索"
+          @click="clearSearch"
+        >
+          <X :size="13" aria-hidden="true" />
+        </button>
+        <kbd
+          v-else
+          class="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-[10.5px] text-muted sm:inline"
+        >
+          /
+        </kbd>
       </div>
-      <div class="toolbar-right">
-        <div class="source-pills">
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Source Segmented -->
+        <div class="inline-flex rounded-full border border-border bg-surface p-0.5 shadow-sm" role="group" aria-label="按来源筛选">
           <button
-            class="source-pill"
-            :class="{ active: selectedSource === '' }"
+            type="button"
+            class="h-[30px] rounded-full px-3 text-[12.5px] font-medium transition-colors"
+            :class="selectedSource === '' ? 'bg-elevated font-semibold text-primary' : 'text-secondary hover:text-primary'"
+            :aria-pressed="selectedSource === ''"
             @click="handleSourceChange('')"
-          >全部</button>
+          >
+            全部
+          </button>
           <button
-            class="source-pill"
-            :class="{ active: selectedSource === 'community-curated' }"
+            type="button"
+            class="h-[30px] rounded-full px-3 text-[12.5px] font-medium transition-colors"
+            :class="selectedSource === 'community-curated' ? 'bg-elevated font-semibold text-primary' : 'text-secondary hover:text-primary'"
+            :aria-pressed="selectedSource === 'community-curated'"
             @click="handleSourceChange('community-curated')"
-          >精选</button>
+          >
+            社区作品
+          </button>
           <button
-            class="source-pill"
-            :class="{ active: selectedSource === 'imported' }"
+            type="button"
+            class="h-[30px] rounded-full px-3 text-[12.5px] font-medium transition-colors"
+            :class="selectedSource === 'imported' ? 'bg-elevated font-semibold text-primary' : 'text-secondary hover:text-primary'"
+            :aria-pressed="selectedSource === 'imported'"
             @click="handleSourceChange('imported')"
-          >收录</button>
+          >
+            灵感收录
+          </button>
         </div>
-        <div class="sort-toggle">
+
+        <!-- Sort Segmented -->
+        <div class="inline-flex rounded-full border border-border bg-surface p-0.5 shadow-sm" role="group" aria-label="排序方式">
           <button
-            class="sort-btn"
-            :class="{ active: sortMode === 'recent' }"
+            type="button"
+            class="h-[30px] rounded-full px-3 text-[12.5px] font-medium transition-colors"
+            :class="sortMode === 'recent' ? 'bg-accent-soft font-semibold text-accent-strong' : 'text-secondary hover:text-primary'"
             :aria-pressed="sortMode === 'recent'"
             @click="handleSortChange('recent')"
-          >最近</button>
+          >
+            最新
+          </button>
           <button
-            class="sort-btn"
-            :class="{ active: sortMode === 'featured' }"
+            type="button"
+            class="h-[30px] rounded-full px-3 text-[12.5px] font-medium transition-colors"
+            :class="sortMode === 'featured' ? 'bg-accent-soft font-semibold text-accent-strong' : 'text-secondary hover:text-primary'"
             :aria-pressed="sortMode === 'featured'"
             @click="handleSortChange('featured')"
-          >精选</button>
+          >
+            热门
+          </button>
         </div>
       </div>
     </div>
 
-    <div v-if="communityTags.length > 0" class="category-filter">
+    <!-- Scrollable Tag Rail -->
+    <div v-if="communityTags.length > 0" class="tag-rail mb-5 flex items-center gap-1.5 overflow-x-auto pb-1">
       <button
-        v-for="tag in communityTags.slice(0, 12)"
+        type="button"
+        class="h-[30px] shrink-0 rounded-full border px-3.5 text-[12.5px] font-medium transition-colors"
+        :class="selectedCategory === ''
+          ? 'border-border-accent bg-accent-soft font-semibold text-accent-strong'
+          : 'border-border bg-surface text-secondary hover:border-border-strong hover:text-primary'"
+        @click="handleCategoryChange('')"
+      >
+        全部主题
+      </button>
+      <button
+        v-for="tag in communityTags.slice(0, 16)"
         :key="tag"
-        class="category-pill"
-        :class="{ active: selectedCategory === tag }"
+        type="button"
+        class="h-[30px] shrink-0 rounded-full border px-3.5 text-[12.5px] font-medium transition-colors"
+        :class="selectedCategory === tag
+          ? 'border-border-accent bg-accent-soft font-semibold text-accent-strong'
+          : 'border-border bg-surface text-secondary hover:border-border-strong hover:text-primary'"
         @click="handleCategoryChange(tag)"
-      >{{ tag }}</button>
+      >
+        {{ tag }}
+      </button>
     </div>
 
-    <div v-if="items.length > 0 || loading" class="inspiration-feed">
+    <!-- Feed -->
+    <div v-if="items.length > 0 || loading">
       <InspirationGrid
         :items="items"
         :loading="loading"
         @select="selectedItem = $event"
       />
 
-      <aside v-if="showGuestGate" class="guest-preview-gate" aria-labelledby="guest-preview-title">
-        <div class="guest-preview-lock" aria-hidden="true">
-          <LockKeyhole :size="20" :stroke-width="1.7" />
+      <!-- Guest Preview Gate -->
+      <aside
+        v-if="showGuestGate"
+        class="guest-gate relative z-10 mx-auto -mt-28 mb-10 flex w-full flex-col items-center px-6 pt-36 pb-9 text-center"
+        aria-labelledby="guest-preview-title"
+      >
+        <div
+          class="mb-4 grid h-11 w-11 place-items-center rounded-full border border-border-accent bg-surface text-accent-strong shadow-sm"
+          aria-hidden="true"
+        >
+          <LockKeyhole :size="19" :stroke-width="1.8" />
         </div>
-        <p class="guest-preview-kicker">访客预览已结束</p>
-        <h2 id="guest-preview-title">登录后，继续逛灵感库</h2>
-        <p>
-          已为你展示 {{ GUEST_PREVIEW_LIMIT }} 个案例。登录后可继续浏览其余
-          {{ guestRemainingCount }} 个案例，探索更多创作思路。
+        <p class="m-0 font-mono text-[11px] font-semibold tracking-[0.14em] text-accent-strong uppercase">
+          Guest Preview
         </p>
-        <router-link to="/login" class="guest-preview-action">登录继续浏览</router-link>
-        <small>登录后解除访客浏览上限</small>
+        <h2 id="guest-preview-title" class="mt-1.5 mb-0 font-display text-[26px] font-semibold text-primary">
+          登录后，继续逛灵感画廊
+        </h2>
+        <p class="mt-2.5 mb-6 max-w-[480px] text-[13.5px] leading-relaxed text-secondary">
+          已为你展示 {{ GUEST_PREVIEW_LIMIT }} 个案例，登录后可解锁其余 {{ guestRemainingCount }} 个永久收录作品与一键同款创作。
+        </p>
+        <router-link
+          to="/login"
+          class="guest-cta inline-flex h-11 min-w-[180px] items-center justify-center rounded-md px-6 text-[14px] font-semibold transition-all hover:brightness-105"
+        >
+          登录继续浏览
+        </router-link>
+        <small class="mt-3 text-[11.5px] text-muted">登录后解除访客浏览上限</small>
       </aside>
     </div>
 
-    <div v-if="!loading && items.length === 0" class="inspiration-empty-state">
-      <p class="empty-title">灵感库正在建设中</p>
-      <p class="empty-subtitle">敬请期待更多精彩内容</p>
-      <router-link to="/create" class="empty-link">直接去创作 →</router-link>
+    <!-- Empty State -->
+    <div
+      v-if="!loading && !loadError && items.length === 0"
+      class="mx-auto my-10 flex max-w-[460px] flex-col items-center rounded-xl border border-border bg-surface px-6 py-14 text-center shadow-sm"
+    >
+      <span class="mb-4 grid h-12 w-12 place-items-center rounded-full border border-border-accent bg-accent-glow text-accent-strong">
+        <Sparkles :size="20" aria-hidden="true" />
+      </span>
+      <h2 class="m-0 font-display text-[20px] font-semibold text-primary">
+        {{ hasActiveFilters ? '没有找到匹配的灵感' : '灵感画廊正在建设中' }}
+      </h2>
+      <p class="mt-2 mb-6 text-[13.5px] leading-relaxed text-secondary">
+        {{ hasActiveFilters ? '可以尝试切换关键词或清空筛选条件，看看更多作品。' : '敬请期待更多精彩作品，或直接前往创作台生成你的第一幅画作。' }}
+      </p>
+      <div class="flex flex-wrap items-center justify-center gap-2.5">
+        <button
+          v-if="hasActiveFilters"
+          type="button"
+          class="inline-flex h-10 items-center rounded-sm border border-border bg-surface px-4 text-[13.5px] font-medium text-primary hover:border-border-strong hover:bg-hover"
+          @click="resetAllFilters"
+        >
+          重置筛选
+        </button>
+        <router-link
+          to="/create"
+          class="guest-cta inline-flex h-10 items-center gap-1.5 rounded-sm px-5 text-[13.5px] font-semibold"
+        >
+          <Sparkles :size="15" aria-hidden="true" />
+          直接去创作
+        </router-link>
+      </div>
     </div>
 
-    <div v-if="!showGuestGate" ref="scrollSentinel" class="scroll-sentinel">
-      <span v-if="loadingMore">加载中...</span>
-      <span v-else-if="!hasMore && items.length > 0">没有更多了</span>
+    <div v-if="loadError" role="alert" class="my-5 rounded-md border border-error/30 bg-error-soft p-4 text-sm text-error">
+      {{ loadError }}
+      <button type="button" class="ml-3 underline" @click="loadMore">重试加载</button>
+    </div>
+
+    <!-- Infinite Scroll Sentinel -->
+    <div v-if="!showGuestGate" ref="scrollSentinel" class="py-7 text-center text-[12.5px] text-muted">
+      <span v-if="loadingMore">正在加载更多作品…</span>
+      <span v-else-if="!hasMore && items.length > 0">已展示全部 {{ items.length }} 件收录作品</span>
     </div>
   </section>
 
   <InspirationDetailModal
     :item="selectedItem"
+    :has-prev="selectedIndex > 0"
+    :has-next="selectedIndex >= 0 && selectedIndex < items.length - 1"
+    :position-label="lightboxPositionLabel"
     @close="selectedItem = null"
+    @prev="selectRelative(-1)"
+    @next="selectRelative(1)"
   />
 </template>
 
 <style scoped>
-.inspiration-page {
-  max-width: 1200px;
-  margin: 0 auto;
+.explore-toolbar {
+  background: linear-gradient(to bottom, var(--bg-canvas) 78%, transparent);
 }
-
-.inspiration-header {
-  text-align: center;
-  padding: 32px 0 24px;
+.tag-rail {
+  scrollbar-width: none;
 }
-
-.inspiration-title {
-  margin: 0;
-  font-size: 28px;
-  font-weight: 700;
+.tag-rail::-webkit-scrollbar {
+  display: none;
 }
-
-.inspiration-subtitle {
-  margin: 8px 0 0;
-  font-size: 14px;
-  color: var(--text-secondary);
-}
-
-.source-explainer {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: min(680px, 100%);
-  margin: 20px auto 0;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  text-align: left;
-}
-
-.source-explainer > div {
-  display: grid;
-  gap: 4px;
-  padding: 14px 16px;
-}
-
-.source-explainer > div + div {
-  border-left: 1px solid var(--border);
-}
-
-.source-explainer strong {
-  color: var(--text-primary);
-  font-size: 13px;
-}
-
-.source-explainer span {
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.inspiration-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 24px;
-  flex-wrap: wrap;
-}
-
-.toolbar-left {
-  flex: 1;
-  min-width: 200px;
-}
-
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.inspiration-search-input {
-  width: 100%;
-  max-width: 320px;
-  padding: 8px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm, 6px);
-  background: var(--bg-input);
-  color: var(--text-primary);
-  font-size: 14px;
-  outline: none;
-  transition: border-color 200ms;
-}
-
-.inspiration-search-input:focus {
-  border-color: var(--accent);
-}
-
-.source-pills {
-  display: flex;
-  gap: 4px;
-}
-
-.source-pill {
-  padding: 4px 12px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  cursor: pointer;
-  transition: all 200ms;
-}
-
-.source-pill:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.source-pill.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-foreground, #fff);
-}
-
-.sort-toggle {
-  display: flex;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-sm);
-}
-
-.sort-btn {
-  min-height: 32px;
-  padding: 0 14px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  cursor: pointer;
-  transition: all 200ms;
-}
-
-.sort-btn:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
-}
-
-.sort-btn.active {
-  border-color: var(--border-accent);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  box-shadow: inset 0 0 0 1px var(--accent-glow);
-}
-
-.category-filter {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 20px;
-}
-
-.category-pill {
-  padding: 4px 14px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  cursor: pointer;
-  transition: all 200ms;
-}
-
-.category-pill:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.category-pill.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-foreground, #fff);
-}
-
-.inspiration-empty-state {
-  text-align: center;
-  padding: 64px 0;
-}
-
-.empty-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.empty-subtitle {
-  margin: 8px 0 24px;
-  font-size: 14px;
-  color: var(--text-secondary);
-}
-
-.empty-link {
-  display: inline-block;
-  padding: 10px 24px;
-  background: var(--accent);
-  color: var(--accent-foreground, #fff);
-  border-radius: var(--radius-sm, 6px);
-  text-decoration: none;
-  font-weight: 500;
-  transition: opacity 200ms;
-}
-
-.empty-link:hover {
-  opacity: 0.9;
-}
-
-.scroll-sentinel {
-  text-align: center;
-  padding: 24px 0;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.guest-preview-gate {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 100%;
-  margin: -112px auto 40px;
-  padding: 156px 32px 36px;
-  color: var(--text-primary);
-  text-align: center;
+.guest-gate {
   background: linear-gradient(
     to bottom,
     transparent 0,
-    color-mix(in srgb, var(--bg-deep) 88%, transparent) 92px,
-    var(--bg-deep) 132px
+    color-mix(in srgb, var(--bg-canvas) 88%, transparent) 92px,
+    var(--bg-canvas) 136px
   );
 }
-
-.guest-preview-lock {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  margin-bottom: 16px;
-  border: 1px solid var(--border-accent);
-  border-radius: 50%;
-  color: var(--accent);
-  background: var(--bg-surface);
+.guest-cta {
+  background: var(--cta-bg);
+  color: var(--cta-text);
+  box-shadow: var(--cta-shadow);
 }
-
-.guest-preview-kicker {
-  margin: 0 0 8px;
-  color: var(--accent);
-  font: 700 11px/1.4 var(--font-mono);
-  letter-spacing: 0.12em;
-}
-
-.guest-preview-gate h2 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: clamp(24px, 4vw, 32px);
-  font-weight: 600;
-}
-
-.guest-preview-gate > p:not(.guest-preview-kicker) {
-  max-width: 520px;
-  margin: 12px 0 24px;
-  color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 1.8;
-}
-
-.guest-preview-action {
-  min-width: 180px;
-  padding: 11px 24px;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-sm);
-  color: var(--text-inverse);
-  background: var(--accent);
-  font-size: 14px;
-  font-weight: 700;
-  transition: background-color 200ms ease, border-color 200ms ease, transform 200ms ease;
-}
-
-.guest-preview-action:hover {
-  border-color: var(--accent-strong);
-  background: var(--accent-strong);
-  transform: translateY(-1px);
-}
-
-.guest-preview-action:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-
-.guest-preview-gate small {
-  margin-top: 12px;
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-@media (max-width: 620px) {
-  .source-explainer { grid-template-columns: 1fr; }
-  .source-explainer > div + div { border-top: 1px solid var(--border); border-left: 0; }
-  .guest-preview-gate { padding-inline: 20px; }
+.guest-cta:hover {
+  background: var(--cta-bg-hover);
 }
 </style>

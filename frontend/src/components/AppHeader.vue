@@ -1,138 +1,362 @@
 <script setup lang="ts">
-import { ChevronDown, Heart, History, Images, LogOut, Moon, Plug, Settings, Sun, UserRound, Wallet } from 'lucide-vue-next'
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  ChevronDown,
+  Compass,
+  Heart,
+  History,
+  Images,
+  Layers,
+  LogOut,
+  Moon,
+  Plug,
+  Settings,
+  Sparkles,
+  Sun,
+  UserRound,
+  Wallet,
+} from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import logoUrl from '@/assets/brand/logo.png'
 import VersionReleaseDialog from '@/components/VersionReleaseDialog.vue'
+import { toast } from '@/composables/useToast'
 import { authState, isAdmin, isLoggedIn, logout } from '@/lib/auth'
 import { themeState, toggleTheme } from '@/lib/theme'
 
 defineProps<{ siteName: string }>()
 const router = useRouter()
 const route = useRoute()
-const logoutError = ref('')
-const accountMenu = ref<HTMLDetailsElement | null>(null)
+const menuOpen = ref(false)
+const menuRoot = ref<HTMLElement | null>(null)
+const triggerButton = ref<HTMLButtonElement | null>(null)
 
-function closeMenu() { if (accountMenu.value) accountMenu.value.open = false }
-function dismissMenu(event: PointerEvent | KeyboardEvent) {
-  if (!(event.target instanceof Node) || accountMenu.value?.contains(event.target)) {
-    if (event instanceof KeyboardEvent && event.key === 'Escape') {
-      closeMenu()
-      accountMenu.value?.querySelector('summary')?.focus()
-    }
-    return
-  }
-  if (event.target instanceof Element && event.target.closest('.version-dialog-backdrop')) return
-  if (event instanceof PointerEvent || event.key === 'Escape') closeMenu()
+const displayName = computed(() => authState.user?.display_name || authState.user?.username || '我的账户')
+const avatarInitial = computed(() => displayName.value.trim().charAt(0).toUpperCase() || '画')
+const isExploreActive = computed(() => route.path === '/')
+const isCreateActive = computed(() => route.path === '/create')
+const isCanvasActive = computed(() => route.path === '/canvas' || route.path.startsWith('/canvas/'))
+
+function closeMenu(returnFocus = false) {
+  if (!menuOpen.value) return
+  menuOpen.value = false
+  if (returnFocus) triggerButton.value?.focus()
 }
-watch(() => route.fullPath, closeMenu)
-watch(() => authState.sessionId, closeMenu)
+
+function toggleMenu() {
+  menuOpen.value = !menuOpen.value
+}
+
+function handleDocumentPointer(event: PointerEvent) {
+  if (!menuOpen.value) return
+  if (!(event.target instanceof Node)) return
+  if (menuRoot.value?.contains(event.target)) return
+  if (event.target instanceof Element && event.target.closest('dialog.base-dialog')) return
+  closeMenu()
+}
+
+function handleDocumentKeydown(event: KeyboardEvent) {
+  if (!menuOpen.value || event.key !== 'Escape') return
+  if (document.querySelector('dialog.base-dialog[open]')) return
+  closeMenu(true)
+}
+
+watch(() => route.fullPath, () => closeMenu())
+watch(() => authState.sessionId, () => closeMenu())
+
 onMounted(() => {
-  document.addEventListener('pointerdown', dismissMenu)
-  document.addEventListener('keydown', dismissMenu)
+  document.addEventListener('pointerdown', handleDocumentPointer)
+  document.addEventListener('keydown', handleDocumentKeydown)
 })
+
 onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', dismissMenu)
-  document.removeEventListener('keydown', dismissMenu)
+  document.removeEventListener('pointerdown', handleDocumentPointer)
+  document.removeEventListener('keydown', handleDocumentKeydown)
 })
+
 async function handleLogout() {
   closeMenu()
-  logoutError.value = ''
-  try { await logout(); await router.push('/') }
-  catch (error) { logoutError.value = error instanceof Error ? error.message : '退出未能同步到服务器，请重试。' }
+  try {
+    await logout()
+    toast.info('已退出登录')
+    await router.push('/')
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '退出未能同步到服务器，请重试。')
+  }
 }
 </script>
 
 <template>
-  <header class="site-header">
-    <router-link to="/" class="brand" :aria-label="siteName + '首页'">
-      <img class="brand-logo" :src="logoUrl" alt="" aria-hidden="true" />
-      <span class="brand-title">{{ siteName }}</span>
-    </router-link>
-    <nav class="header-primary-nav" aria-label="主导航">
-      <router-link to="/" class="primary-nav-link" :class="{ active: route.path === '/' }">社区灵感</router-link>
-      <router-link to="/create" class="primary-nav-link" :class="{ active: route.path === '/create' }">创作台</router-link>
-      <router-link to="/canvas" class="primary-nav-link" :class="{ active: route.path === '/canvas' || route.path.startsWith('/canvas/') }">无限画布</router-link>
-    </nav>
-    <nav class="header-nav" aria-label="账户与设置">
-      <router-link v-if="isLoggedIn()" to="/profile" class="nav-credits" title="钱包与个人中心" :aria-label="`钱包余额 ${authState.user?.credits ?? 0} 丝，个人中心`">
-        <Wallet :size="16" aria-hidden="true" /><span>{{ authState.user?.credits ?? 0 }}</span>
+  <header class="atelier-header sticky top-0 z-50 border-b border-border">
+    <div class="mx-auto flex h-[60px] max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
+      <!-- Brand -->
+      <router-link
+        to="/"
+        class="group flex min-w-0 shrink-0 items-center gap-2.5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        :aria-label="`${siteName}首页`"
+      >
+        <img
+          :src="logoUrl"
+          alt=""
+          aria-hidden="true"
+          class="brand-logo-mark h-8 w-8 shrink-0 rounded-full object-contain transition-transform duration-200 group-hover:scale-105"
+        />
+        <span class="truncate font-display text-[17.5px] font-semibold tracking-[0.02em] text-primary transition-colors group-hover:text-accent-strong">
+          {{ siteName }}
+        </span>
       </router-link>
-      <router-link v-else to="/login" class="nav-link">登录</router-link>
-      <details ref="accountMenu" class="account-menu">
-        <summary :aria-label="isLoggedIn() ? '账户菜单' : '更多功能'">
-          <UserRound :size="17" aria-hidden="true" /><span class="account-name">{{ isLoggedIn() ? authState.user?.display_name || authState.user?.username || '我的账户' : '更多' }}</span><ChevronDown :size="14" aria-hidden="true" />
-        </summary>
-        <div class="account-menu-panel">
-          <div class="account-menu-links" @click="closeMenu">
-            <template v-if="isLoggedIn()">
-              <router-link to="/profile"><UserRound :size="16" />个人中心</router-link>
-              <router-link to="/profile#redeem"><Wallet :size="16" />兑换卡入账</router-link>
-              <router-link to="/history"><History :size="16" />生图历史</router-link>
-              <router-link to="/gallery"><Images :size="16" />我的画廊</router-link>
-              <router-link to="/favorites"><Heart :size="16" />我的收藏</router-link>
-            </template>
-            <a href="https://88888888.dog/home" target="_blank" rel="noopener noreferrer"><Plug :size="16" />88dog 中转主站 ↗</a>
-            <a href="https://doc.88888888.dog/" target="_blank" rel="noopener noreferrer"><Images :size="16" />使用文档 ↗</a>
-            <a href="https://getplus.88888888.dog/" target="_blank" rel="noopener noreferrer"><Wallet :size="16" />会员服务 ↗</a>
-            <router-link to="/mcp"><Plug :size="16" />连接 Agent</router-link>
-            <router-link v-if="isAdmin()" to="/admin"><Settings :size="16" />管理后台</router-link>
-          </div>
-          <div class="account-menu-footer">
-            <VersionReleaseDialog />
-            <button v-if="isLoggedIn()" type="button" @click="handleLogout"><LogOut :size="14" />退出登录</button>
-          </div>
+
+      <!-- Desktop Segmented Navigation -->
+      <nav
+        class="hidden items-center gap-1 rounded-full border border-border bg-elevated p-1 md:inline-flex"
+        aria-label="主导航"
+      >
+        <router-link
+          to="/"
+          class="inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium whitespace-nowrap transition-all"
+          :class="isExploreActive
+            ? 'bg-surface font-semibold text-primary shadow-sm'
+            : 'text-secondary hover:text-primary'"
+        >
+          <Compass :size="14" :class="isExploreActive ? 'text-accent-strong' : 'opacity-75'" aria-hidden="true" />
+          社区灵感
+        </router-link>
+        <router-link
+          to="/create"
+          class="inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium whitespace-nowrap transition-all"
+          :class="isCreateActive
+            ? 'bg-surface font-semibold text-primary shadow-sm'
+            : 'text-secondary hover:text-primary'"
+        >
+          <Sparkles :size="14" :class="isCreateActive ? 'text-accent-strong' : 'opacity-75'" aria-hidden="true" />
+          创作台
+        </router-link>
+        <router-link
+          to="/canvas"
+          class="inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium whitespace-nowrap transition-all"
+          :class="isCanvasActive
+            ? 'bg-surface font-semibold text-primary shadow-sm'
+            : 'text-secondary hover:text-primary'"
+        >
+          <Layers :size="14" :class="isCanvasActive ? 'text-accent-strong' : 'opacity-75'" aria-hidden="true" />
+          无限画布
+        </router-link>
+      </nav>
+
+      <!-- Right Actions -->
+      <div class="flex shrink-0 items-center gap-2 sm:gap-2.5" aria-label="账户与设置">
+        <router-link
+          v-if="isLoggedIn()"
+          to="/profile"
+          class="inline-flex h-[34px] items-center gap-1.5 rounded-full border border-border-accent bg-accent-soft px-3 font-mono text-[12.5px] font-semibold text-accent-strong tabular-nums transition-all hover:brightness-105"
+          title="钱包与个人中心"
+          :aria-label="`钱包余额 ${authState.user?.credits ?? 0} 丝，个人中心`"
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+          <span>{{ authState.user?.credits ?? 0 }}</span>
+          <span class="font-sans text-[11.5px] font-medium opacity-85">丝</span>
+        </router-link>
+
+        <router-link
+          v-if="!isCreateActive"
+          to="/create"
+          class="header-cta hidden h-[34px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold whitespace-nowrap transition-all hover:brightness-105 sm:inline-flex"
+        >
+          <Sparkles :size="13.5" aria-hidden="true" />
+          开始创作
+        </router-link>
+
+        <router-link
+          v-if="!isLoggedIn()"
+          to="/login"
+          class="inline-flex h-[34px] items-center rounded-full border border-border bg-surface px-3.5 text-[13px] font-medium text-primary transition-colors hover:border-border-strong hover:bg-hover"
+        >
+          登录
+        </router-link>
+
+        <!-- Account / More Menu -->
+        <div ref="menuRoot" class="relative">
+          <button
+            ref="triggerButton"
+            type="button"
+            class="inline-flex h-[34px] items-center gap-1.5 rounded-full border border-border bg-surface text-[13px] font-medium text-primary transition-colors hover:border-border-strong hover:bg-hover"
+            :class="isLoggedIn() ? 'py-0.5 pr-2.5 pl-1' : 'px-3'"
+            :aria-expanded="menuOpen"
+            aria-controls="header-account-menu"
+            :aria-label="isLoggedIn() ? '账户菜单' : '更多功能'"
+            @click="toggleMenu"
+          >
+            <span
+              v-if="isLoggedIn()"
+              class="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-full bg-accent-soft text-[12px] font-bold text-accent-strong"
+              aria-hidden="true"
+            >
+              {{ avatarInitial }}
+            </span>
+            <UserRound v-else :size="15" class="text-secondary" aria-hidden="true" />
+            <span class="hidden max-w-[92px] truncate sm:inline">
+              {{ isLoggedIn() ? displayName : '更多' }}
+            </span>
+            <ChevronDown
+              :size="13.5"
+              class="text-muted transition-transform duration-150"
+              :class="{ 'rotate-180': menuOpen }"
+              aria-hidden="true"
+            />
+          </button>
+
+          <Transition name="menu-pop">
+            <div
+              v-if="menuOpen"
+              id="header-account-menu"
+              class="absolute top-[calc(100%+10px)] right-0 z-[65] w-[236px] rounded-lg border border-border-strong bg-surface p-1.5 shadow-lg"
+            >
+              <div v-if="isLoggedIn()" class="mb-1 border-b border-border px-2.5 py-2">
+                <div class="truncate text-[13px] font-semibold text-primary">{{ displayName }}</div>
+                <div class="mt-0.5 flex items-center justify-between gap-2 text-[11.5px] text-muted">
+                  <span class="truncate">{{ authState.user?.email || `@${authState.user?.username}` }}</span>
+                  <span
+                    v-if="authState.user?.group?.name"
+                    class="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-strong"
+                  >
+                    {{ authState.user.group.name }}
+                  </span>
+                </div>
+              </div>
+
+              <div class="grid gap-0.5" @click="closeMenu()">
+                <template v-if="isLoggedIn()">
+                  <router-link to="/profile" class="menu-item">
+                    <UserRound :size="15" aria-hidden="true" />个人中心
+                  </router-link>
+                  <router-link to="/profile#redeem" class="menu-item">
+                    <Wallet :size="15" aria-hidden="true" />兑换卡入账
+                  </router-link>
+                  <router-link to="/history" class="menu-item">
+                    <History :size="15" aria-hidden="true" />生图历史
+                  </router-link>
+                  <router-link to="/gallery" class="menu-item">
+                    <Images :size="15" aria-hidden="true" />我的画廊
+                  </router-link>
+                  <router-link to="/favorites" class="menu-item">
+                    <Heart :size="15" aria-hidden="true" />我的收藏
+                  </router-link>
+                  <div class="my-1 h-px bg-border" />
+                </template>
+                <router-link to="/mcp" class="menu-item">
+                  <Plug :size="15" aria-hidden="true" />连接 Agent (MCP)
+                </router-link>
+                <router-link v-if="isAdmin()" to="/admin" class="menu-item text-accent-strong">
+                  <Settings :size="15" aria-hidden="true" />管理后台
+                </router-link>
+              </div>
+
+              <div class="mt-1.5 flex items-center justify-between gap-1 border-t border-border pt-1.5">
+                <VersionReleaseDialog />
+                <button
+                  v-if="isLoggedIn()"
+                  type="button"
+                  class="inline-flex h-8 items-center gap-1.5 rounded-sm px-2 text-[12px] font-medium text-secondary transition-colors hover:bg-error-soft hover:text-error"
+                  @click="handleLogout"
+                >
+                  <LogOut :size="13.5" aria-hidden="true" />退出登录
+                </button>
+              </div>
+            </div>
+          </Transition>
         </div>
-      </details>
-      <button class="theme-toggle" :title="themeState.current === 'dark' ? '切换到浅色模式' : '切换到深色模式'" @click="toggleTheme">
-        <Sun v-if="themeState.current === 'dark'" :size="18" /><Moon v-else :size="18" />
-      </button>
+
+        <!-- Theme Toggle -->
+        <button
+          type="button"
+          class="grid h-[34px] w-[34px] place-items-center rounded-full border border-border bg-surface text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-accent-strong"
+          :title="themeState.current === 'dark' ? '切换到浅色画室' : '切换到深色夜画室'"
+          :aria-label="themeState.current === 'dark' ? '切换到浅色模式' : '切换到深色模式'"
+          @click="toggleTheme"
+        >
+          <Sun v-if="themeState.current === 'dark'" :size="16" aria-hidden="true" />
+          <Moon v-else :size="16" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+
+    <!-- Mobile Primary Nav Strip -->
+    <nav
+      class="flex items-center justify-center gap-1.5 border-t border-border-subtle px-3 py-1.5 md:hidden"
+      aria-label="移动主导航"
+    >
+      <router-link
+        to="/"
+        class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-[12.5px] font-medium transition-colors"
+        :class="isExploreActive ? 'bg-accent-soft font-semibold text-accent-strong' : 'text-secondary'"
+      >
+        <Compass :size="13.5" aria-hidden="true" />社区灵感
+      </router-link>
+      <router-link
+        to="/create"
+        class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-[12.5px] font-medium transition-colors"
+        :class="isCreateActive ? 'bg-accent-soft font-semibold text-accent-strong' : 'text-secondary'"
+      >
+        <Sparkles :size="13.5" aria-hidden="true" />创作台
+      </router-link>
+      <router-link
+        to="/canvas"
+        class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-[12.5px] font-medium transition-colors"
+        :class="isCanvasActive ? 'bg-accent-soft font-semibold text-accent-strong' : 'text-secondary'"
+      >
+        <Layers :size="13.5" aria-hidden="true" />无限画布
+      </router-link>
     </nav>
   </header>
-  <p v-if="logoutError" class="feedback-banner" role="alert">{{ logoutError }} <button class="ghost-button" @click="handleLogout">重试退出</button></p>
 </template>
 
 <style scoped>
-.site-header { max-width:1280px; gap:24px; padding-block:16px; z-index:5; }
-.brand { display:flex; align-items:center; gap:10px; flex-shrink:0; text-decoration:none; min-width:0; }
-.brand-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:21px; }
-.brand-logo { width:40px; height:40px; object-fit:contain; flex-shrink:0; }
-.header-primary-nav { display:flex; flex:1; align-items:center; justify-content:center; gap:8px; }
-.primary-nav-link { display:inline-flex; align-items:center; justify-content:center; min-height:36px; padding:0 14px; border-radius:6px; font-size:14px; font-weight:500; color:var(--text-secondary); text-decoration:none; white-space:nowrap; transition:background 160ms,color 160ms; }
-.primary-nav-link:hover { color:var(--text-primary); background:var(--bg-hover); }
-.primary-nav-link.active { color:var(--accent-strong); background:var(--accent-glow); }
-.header-nav { display:flex; align-items:center; gap:12px; flex-shrink:0; }
-.nav-credits { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:36px; padding:0 12px; color:var(--accent-strong); border:1px solid var(--border-accent); border-radius:6px; background:var(--accent-glow); text-decoration:none; font:600 13px var(--font-mono); }
-.account-menu { position:relative; }
-.account-menu summary { display:flex; align-items:center; gap:8px; min-height:36px; padding:0 8px; border-radius:6px; list-style:none; cursor:pointer; color:var(--text-secondary); font-size:13px; }
-.account-menu summary::-webkit-details-marker { display:none; }
-.account-menu summary:hover,.account-menu[open] summary { color:var(--text-primary); background:var(--bg-hover); }
-.account-name { max-width:96px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.account-menu-panel { position:absolute; top:calc(100% + 12px); right:0; width:220px; padding:8px; border:1px solid var(--border); border-radius:12px; background:var(--bg-surface); box-shadow:var(--shadow-lg); z-index:60; }
-.account-menu-links { display:grid; gap:2px; }
-.account-menu-links a,.account-menu-footer > button { display:flex; align-items:center; gap:10px; min-height:38px; padding:0 12px; border:0; border-radius:6px; background:transparent; color:var(--text-secondary); font:inherit; font-size:13px; text-decoration:none; cursor:pointer; }
-.account-menu-links a:hover,.account-menu-footer > button:hover { color:var(--accent-strong); background:var(--bg-hover); }
-.account-menu-footer { display:flex; align-items:center; justify-content:space-between; gap:4px; margin-top:8px; padding-top:8px; border-top:1px solid var(--border); }
-.account-menu-footer > button { padding-inline:6px; font-size:12px; }
-.theme-toggle { display:grid; place-items:center; width:36px; height:36px; border:1px solid var(--border); border-radius:6px; background:transparent; color:var(--text-secondary); cursor:pointer; }
-.theme-toggle:hover { color:var(--accent-strong); background:var(--bg-hover); }
-summary:focus-visible,.theme-toggle:focus-visible,a:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-@media(max-width:900px) {
-  .site-header { flex-wrap:wrap; gap:12px; }
-  .brand { flex:1; }
-  .header-primary-nav { order:3; flex:1 0 100%; padding-top:12px; border-top:1px solid var(--border); }
+.atelier-header {
+  background: var(--bg-glass);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
 }
-@media(max-width:520px) {
-  .site-header { padding:12px 16px; column-gap:8px; }
-  .brand { gap:8px; }
-  .brand-title { font-size:18px; }
-  .brand-logo { width:32px; height:32px; }
-  .header-nav { gap:6px; }
-  .account-name { display:none; }
-  .account-menu summary { gap:4px; padding-inline:4px; }
-  .nav-credits { padding-inline:8px; }
-  .theme-toggle { width:32px; height:32px; }
-  .primary-nav-link { font-size:13px; padding-inline:12px; }
-  .account-menu-panel { right:-38px; }
+:global([data-theme="dark"]) .brand-logo-mark {
+  background: radial-gradient(circle, rgba(255, 250, 238, 0.92) 44%, rgba(255, 250, 238, 0.14) 72%, transparent 100%);
+  padding: 2px;
+}
+.header-cta {
+  background: var(--cta-bg);
+  color: var(--cta-text);
+  box-shadow: var(--cta-shadow);
+}
+.header-cta:hover {
+  background: var(--cta-bg-hover);
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: background 140ms, color 140ms;
+}
+.menu-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.menu-pop-enter-active,
+.menu-pop-leave-active {
+  transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
+  transform-origin: top right;
+}
+.menu-pop-enter-from,
+.menu-pop-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-pop-enter-active,
+  .menu-pop-leave-active {
+    transition: none;
+  }
 }
 </style>

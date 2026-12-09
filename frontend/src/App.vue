@@ -1,18 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { NConfigProvider } from 'naive-ui'
+import { ArrowUpRight } from 'lucide-vue-next'
 import AppHeader from '@/components/AppHeader.vue'
 import AnnouncementBanner from '@/components/AnnouncementBanner.vue'
-import GenerationStatsTicker from '@/components/GenerationStatsTicker.vue'
+import ToastViewport from '@/components/ui/ToastViewport.vue'
+import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import { fetchPublicMeta } from '@/lib/api'
 import { fetchCurrentUser, isLoggedIn } from '@/lib/auth'
+import { naiveTheme, naiveThemeOverrides } from '@/lib/naive-theme'
 import { initTheme } from '@/lib/theme'
 
 const route = useRoute()
 const siteName = ref('一丝绘画站')
 const isAdminRoute = computed(() => route.path === '/admin')
 const isCanvasRoute = computed(() => route.path === '/canvas' || route.path.startsWith('/canvas/'))
-const isAccountRoute = computed(() => route.path === '/profile' || route.path === '/recharge' || route.path.startsWith('/recharge/'))
+const isCreateRoute = computed(() => route.path === '/create')
 
 onMounted(async () => {
   initTheme()
@@ -29,26 +33,63 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page-shell">
-    <AppHeader v-if="!isAdminRoute" :site-name="siteName" />
-    <GenerationStatsTicker v-if="!isAdminRoute && !isCanvasRoute && !isAccountRoute" />
-    <AnnouncementBanner v-if="!isAdminRoute && !isCanvasRoute" />
-    <main class="page-content" :class="{ 'page-content--admin': isAdminRoute, 'page-content--canvas': isCanvasRoute }">
-      <router-view />
-    </main>
-    <nav v-if="!isAdminRoute && !isCanvasRoute" class="related-sites" aria-label="88dog 站点导航">
-      <a href="https://88888888.dog/home" target="_blank" rel="noopener noreferrer">88dog 中转主站 ↗</a>
-      <a href="https://doc.88888888.dog/" target="_blank" rel="noopener noreferrer">使用文档 ↗</a>
-      <a href="https://getplus.88888888.dog/" target="_blank" rel="noopener noreferrer">会员服务 ↗</a>
-    </nav>
-  </div>
+  <NConfigProvider :theme="naiveTheme" :theme-overrides="naiveThemeOverrides">
+    <div class="page-shell">
+      <AppHeader v-if="!isAdminRoute" :site-name="siteName" />
+      <AnnouncementBanner v-if="!isAdminRoute && !isCanvasRoute" />
+      <main
+        class="page-content"
+        :class="{
+          'page-content--admin': isAdminRoute,
+          'page-content--canvas': isCanvasRoute,
+          'page-content--studio': isCreateRoute,
+        }"
+      >
+        <router-view />
+      </main>
+      <footer
+        v-if="!isAdminRoute && !isCanvasRoute"
+        class="relative z-10 border-t border-border bg-surface/60 backdrop-blur-sm"
+      >
+        <div class="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-4 px-6 py-5 text-[12.5px] text-muted">
+          <div class="flex items-center gap-2">
+            <span class="font-display text-[13.5px] font-semibold text-secondary">{{ siteName }}</span>
+            <span aria-hidden="true">·</span>
+            <span>现代东方画室 AI 创作空间</span>
+          </div>
+          <nav class="flex flex-wrap items-center gap-x-5 gap-y-2" aria-label="88dog 站点导航">
+            <a
+              href="https://88888888.dog/home"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 transition-colors hover:text-accent-strong"
+            >
+              88dog 中转主站
+              <ArrowUpRight :size="13" aria-hidden="true" />
+            </a>
+            <a
+              href="https://doc.88888888.dog/"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 transition-colors hover:text-accent-strong"
+            >
+              使用文档
+              <ArrowUpRight :size="13" aria-hidden="true" />
+            </a>
+            <a
+              href="https://getplus.88888888.dog/"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 transition-colors hover:text-accent-strong"
+            >
+              会员服务
+              <ArrowUpRight :size="13" aria-hidden="true" />
+            </a>
+          </nav>
+        </div>
+      </footer>
+      <ToastViewport />
+      <ConfirmDialog />
+    </div>
+  </NConfigProvider>
 </template>
-
-<style scoped>
-.related-sites { display:flex; flex-wrap:wrap; justify-content:center; gap:12px 24px; padding:24px 16px; border-top:1px solid var(--border); color:var(--text-secondary); font-size:13px; }
-.related-sites a { color:inherit; text-decoration:none; }
-.related-sites a:hover { color:var(--accent-strong); }
-.related-sites a:focus-visible { outline:2px solid var(--accent); outline-offset:4px; }
-.page-content--canvas { max-width: none; padding: 16px 24px; }
-@media (max-width: 700px) { .page-content--canvas { padding: 10px; } }
-</style>

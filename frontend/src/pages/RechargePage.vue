@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { RefreshCw, Wallet } from 'lucide-vue-next'
+import { AlertCircle, ChevronLeft, ChevronRight, RefreshCw, Wallet } from 'lucide-vue-next'
+
 import { authState, fetchCurrentUser } from '@/lib/auth'
 import { rechargeApi, type RechargeOrder } from '@/lib/recharge'
 import { money, rechargeStatus } from '@/lib/recharge-format'
@@ -48,7 +49,9 @@ async function refreshOrder(id: string, remote = true) {
     if (order.status === 'paid' && currentSession(session)) await fetchCurrentUser()
   } catch (e) {
     if (currentSession(session)) error.value = e instanceof Error ? e.message : '暂时无法确认，请勿重复付款。'
-  } finally { busy.value = false }
+  } finally {
+    busy.value = false
+  }
 }
 
 onMounted(async () => {
@@ -71,7 +74,9 @@ onMounted(async () => {
     }, 5000)
   } catch (e) {
     if (currentSession(session)) error.value = e instanceof Error ? e.message : '订单信息加载失败。'
-  } finally { loading.value = false }
+  } finally {
+    loading.value = false
+  }
 })
 
 watch(() => authState.sessionId, () => {
@@ -80,33 +85,261 @@ watch(() => authState.sessionId, () => {
   if (timer) clearInterval(timer)
   void router.replace({ path: '/login', query: { redirect: route.fullPath } })
 })
-onBeforeUnmount(() => { mounted = false; if (timer) clearInterval(timer) })
+
+onBeforeUnmount(() => {
+  mounted = false
+  if (timer) clearInterval(timer)
+})
 </script>
 
 <template>
-  <div class="recharge-page">
-    <header class="recharge-heading">
-      <div><p class="recharge-kicker">Orders</p><h1>历史订单</h1><p>查看既有订单的到账状态。</p></div>
-      <router-link to="/profile#redeem" class="recharge-balance"><Wallet :size="18" /><span>兑换卡入账<strong>{{ authState.user?.credits ?? 0 }} <small>丝</small></strong></span></router-link>
+  <section class="mx-auto grid w-full max-w-[1040px] gap-5 pb-12">
+    <header class="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <p class="m-0 font-mono text-[11px] font-semibold tracking-[0.12em] text-accent-strong uppercase">
+          ORDERS ARCHIVE
+        </p>
+        <h1 class="mt-1 mb-0 font-display text-[28px] font-semibold text-primary sm:text-[32px]">历史订单</h1>
+        <p class="mt-1.5 mb-0 text-[13.5px] text-secondary">查看既有订单的到账与对账状态。</p>
+      </div>
+      <router-link
+        to="/profile#redeem"
+        class="inline-flex items-center gap-3 rounded-xl border border-border-accent/60 bg-surface px-4 py-2.5 shadow-sm transition-colors hover:border-border-accent hover:bg-hover"
+      >
+        <span class="grid h-9 w-9 place-items-center rounded-full bg-accent-soft text-accent-strong">
+          <Wallet :size="17" aria-hidden="true" />
+        </span>
+        <span class="grid">
+          <small class="text-[11.5px] text-muted">兑换卡入账 · 当前余额</small>
+          <strong class="font-mono text-[18px] font-bold text-accent-strong tabular-nums">
+            {{ authState.user?.credits ?? 0 }} <small class="font-sans text-[12px] font-medium text-secondary">丝</small>
+          </strong>
+        </span>
+      </router-link>
     </header>
-    <p v-if="loading" class="recharge-message">正在加载订单信息…</p>
-    <p v-if="error" class="recharge-message recharge-error" role="alert">{{ error }}</p>
-    <section v-if="returnedOrder" class="recharge-panel recharge-confirm" aria-label="历史订单">
-      <h2>{{ rechargeStatus(returnedOrder) }}</h2><p>{{ returnedOrder.package_name }}</p>
-      <p class="recharge-order-id">订单号 {{ returnedOrder.id }}</p>
-      <p>支付金额 {{ money(returnedOrder.amount_fen) }}</p>
-      <button v-if="returnedOrder.status === 'pending'" class="secondary-button" :disabled="busy" @click="refreshOrder(returnedOrder.id)"><RefreshCw :size="15" />{{ busy ? '确认中…' : '我已支付，确认到账' }}</button>
-      <p v-if="returnedOrder.status === 'pending'" class="recharge-note">支付结果未确认前，请勿重复付款。</p>
+
+    <div
+      v-if="error"
+      role="alert"
+      class="flex items-center gap-2 rounded-md border border-error/30 bg-error-soft px-4 py-3 text-[13px] text-error"
+    >
+      <AlertCircle :size="15" class="shrink-0" aria-hidden="true" />
+      <span>{{ error }}</span>
+    </div>
+
+    <section
+      v-if="returnedOrder"
+      class="rounded-xl border border-border-accent bg-surface p-6 shadow-sm"
+      aria-label="当前回跳订单"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p class="m-0 font-mono text-[11px] font-semibold tracking-[0.1em] text-accent-strong uppercase">ORDER STATUS</p>
+          <h2 class="mt-1 mb-0 font-display text-[22px] font-semibold text-primary">{{ rechargeStatus(returnedOrder) }}</h2>
+          <p class="mt-1.5 mb-0 text-[13.5px] text-secondary">{{ returnedOrder.package_name }}</p>
+        </div>
+        <strong class="font-mono text-[22px] font-bold text-primary tabular-nums">
+          {{ money(returnedOrder.amount_fen) }}
+        </strong>
+      </div>
+      <p class="mt-3 mb-0 break-all font-mono text-[12px] text-muted">订单号：{{ returnedOrder.id }}</p>
+      <div v-if="returnedOrder.status === 'pending'" class="mt-4 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          class="recharge-cta inline-flex h-10 items-center gap-1.5 rounded-sm px-4 text-[13.5px] font-semibold disabled:opacity-50"
+          :disabled="busy"
+          @click="refreshOrder(returnedOrder.id)"
+        >
+          <RefreshCw :size="14" :class="{ 'animate-spin': busy }" aria-hidden="true" />
+          {{ busy ? '确认中…' : '我已支付，确认到账' }}
+        </button>
+        <span class="text-[12.5px] text-muted">支付结果未确认前，请勿重复付款。</span>
+      </div>
     </section>
-    <section class="recharge-panel recharge-history">
-      <div class="recharge-section-heading"><h2>订单记录</h2><button class="ghost-button" :disabled="busy" @click="loadOrders()">刷新记录</button></div>
-      <p v-if="!orders.length" class="recharge-note">还没有订单记录。</p>
-      <div v-else class="recharge-table-wrap"><table><thead><tr><th>订单 / 时间</th><th>内容</th><th>金额</th><th>状态</th><th></th></tr></thead><tbody><tr v-for="order in orders" :key="order.id"><td><code>{{ order.id }}</code><small>{{ date(order.created_at) }}</small></td><td>{{ order.paid_credits }} 丝<span v-if="order.gift_credits"> + {{ order.gift_credits }} 赠送</span></td><td>{{ money(order.amount_fen) }}</td><td>{{ rechargeStatus(order) }}</td><td><button v-if="order.status === 'pending'" class="ghost-button" :disabled="busy" @click="refreshOrder(order.id)">确认到账</button></td></tr></tbody></table></div>
-      <div v-if="total > 20" class="recharge-pagination"><button class="ghost-button" :disabled="page <= 1" @click="loadOrders(page - 1)">上一页</button><span>{{ page }} / {{ Math.ceil(total / 20) }}</span><button class="ghost-button" :disabled="page * 20 >= total" @click="loadOrders(page + 1)">下一页</button></div>
+
+    <section class="rounded-xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <div class="mb-4 flex items-center justify-between gap-3">
+        <h2 id="orders-table-title" class="m-0 font-display text-[19px] font-semibold text-primary">订单记录</h2>
+        <button
+          type="button"
+          class="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-elevated px-3.5 text-[12.5px] font-medium text-secondary transition-colors hover:border-border-strong hover:text-primary disabled:opacity-50"
+          :disabled="busy"
+          @click="loadOrders()"
+        >
+          <RefreshCw :size="13" :class="{ 'animate-spin': busy }" aria-hidden="true" />
+          刷新记录
+        </button>
+      </div>
+
+      <div v-if="loading" class="grid gap-2.5 py-2" aria-label="正在加载订单记录">
+        <div v-for="n in 4" :key="n" class="atelier-shimmer h-12 w-full rounded-sm" />
+      </div>
+      <p v-else-if="!orders.length" class="py-12 text-center text-[13.5px] text-muted">还没有订单记录。</p>
+      <div v-else tabindex="0" role="region" aria-labelledby="orders-table-title" class="orders-table-wrap">
+        <table class="orders-table">
+          <thead>
+            <tr>
+              <th scope="col">订单 / 时间</th>
+              <th scope="col">内容</th>
+              <th scope="col">金额</th>
+              <th scope="col">状态</th>
+              <th scope="col" class="text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="order in orders" :key="order.id">
+              <th scope="row" class="order-id-cell">
+                <code class="block font-mono text-[11.5px] text-primary">{{ order.id }}</code>
+                <small class="mt-0.5 block font-mono text-[11.5px] text-muted">{{ date(order.created_at) }}</small>
+              </th>
+              <td class="order-content">
+                <span class="font-medium text-primary">{{ order.paid_credits }} 丝</span>
+                <span v-if="order.gift_credits" class="ml-1 text-accent-strong">+ {{ order.gift_credits }} 赠送</span>
+              </td>
+              <td class="order-amount font-mono font-semibold text-primary tabular-nums">{{ money(order.amount_fen) }}</td>
+              <td class="order-status">
+                <span
+                  class="inline-flex rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium"
+                  :class="order.status === 'paid'
+                    ? 'border-success/30 bg-success-soft text-success'
+                    : 'border-border bg-elevated text-secondary'"
+                >
+                  {{ rechargeStatus(order) }}
+                </span>
+              </td>
+              <td class="order-action text-right">
+                <button
+                  v-if="order.status === 'pending'"
+                  type="button"
+                  class="inline-flex h-8 items-center rounded-sm border border-border-accent bg-accent-soft px-3 text-[12px] font-semibold text-accent-strong hover:bg-accent-glow disabled:opacity-50"
+                  :disabled="busy"
+                  @click="refreshOrder(order.id)"
+                >
+                  确认到账
+                </button>
+                <span v-else class="text-[12px] text-muted">—</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <nav v-if="total > 20" class="mt-5 flex items-center justify-center gap-3 text-[13px] text-secondary" aria-label="订单分页">
+        <button
+          type="button"
+          class="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3.5 font-medium hover:bg-hover disabled:opacity-45"
+          :disabled="page <= 1"
+          @click="loadOrders(page - 1)"
+        >
+          <ChevronLeft :size="14" aria-hidden="true" />
+          上一页
+        </button>
+        <span class="font-mono text-[12.5px] tabular-nums">{{ page }} / {{ Math.ceil(total / 20) }}</span>
+        <button
+          type="button"
+          class="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3.5 font-medium hover:bg-hover disabled:opacity-45"
+          :disabled="page * 20 >= total"
+          @click="loadOrders(page + 1)"
+        >
+          下一页
+          <ChevronRight :size="14" aria-hidden="true" />
+        </button>
+      </nav>
     </section>
-  </div>
+  </section>
 </template>
 
 <style scoped>
-.recharge-page{max-width:1000px;margin:32px auto 80px;display:grid;gap:24px}.recharge-heading,.recharge-section-heading{display:flex;align-items:center;justify-content:space-between;gap:24px}.recharge-kicker{font-family:var(--font-mono);text-transform:uppercase;font-size:11px;letter-spacing:.15em;color:var(--accent);margin:0 0 8px}.recharge-heading h1{font-family:var(--font-display);font-size:32px;font-weight:500;margin:0 0 8px}.recharge-heading p:not(.recharge-kicker){color:var(--text-secondary);margin:0}.recharge-balance{display:flex;align-items:center;gap:14px;color:var(--text-secondary);text-decoration:none;font-size:12px}.recharge-balance strong{display:block;color:var(--text-primary);font-family:var(--font-mono);font-size:28px;margin-top:4px}.recharge-balance small{font:14px var(--font-body)}.recharge-panel{padding:28px;border:1px solid var(--border);border-radius:12px;background:var(--bg-surface)}h2{font-size:18px;font-weight:500;margin:0 0 20px}.recharge-packages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:28px}.recharge-package{display:flex;flex-direction:column;align-items:flex-start;gap:12px;min-height:185px;padding:22px;border:1px solid var(--border);border-radius:8px;background:var(--bg-input);color:var(--text-primary);cursor:pointer;text-align:left}.recharge-package.selected{border-color:var(--accent);background:var(--accent-soft)}.recharge-package-name{display:flex;justify-content:space-between;align-items:center;width:100%;color:var(--text-secondary);font-size:13px}.recharge-package strong{font:32px var(--font-mono)}.recharge-package strong small{font:14px var(--font-body)}.recharge-gift{font-size:12px;color:var(--accent)}.recharge-price{margin-top:auto;font:18px var(--font-mono)}.recharge-methods{display:flex;gap:24px;border:0;padding:0;margin:0 0 24px}.recharge-methods legend{margin-bottom:12px;color:var(--text-secondary);font-size:13px}.recharge-methods label{display:flex;gap:8px;align-items:center;font-size:14px}.recharge-methods input{accent-color:var(--accent)}.recharge-note{font-size:13px;color:var(--text-muted);line-height:1.7;margin:16px 0 0}.recharge-message{padding:16px 20px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-sm);font-size:14px;line-height:1.6;margin:0}.recharge-error{color:var(--error);background:var(--error-soft)}.recharge-status{display:inline-flex;gap:6px;align-items:center;font-size:12px;color:var(--accent);margin-bottom:16px}.recharge-status.paid{color:var(--success)}.recharge-confirm h2{font-size:24px;margin:0 0 8px}.recharge-confirm p{color:var(--text-secondary)}.recharge-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;padding:24px 0;margin:16px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}.recharge-summary dt{font-size:12px;color:var(--text-muted);margin-bottom:8px}.recharge-summary dd{margin:0;font-size:18px}.recharge-order-id{font:12px var(--font-mono);overflow-wrap:anywhere}.recharge-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:24px}.primary-button,.secondary-button{display:inline-flex;align-items:center;justify-content:center;gap:10px}.recharge-section-heading h2{margin:0}.recharge-table-wrap{overflow:auto;margin-top:16px}.recharge-history table{width:100%;border-collapse:collapse;text-align:left;font-size:13px;white-space:nowrap}.recharge-history th{font-weight:400;color:var(--text-muted)}.recharge-history th,.recharge-history td{padding:16px 12px;border-bottom:1px solid var(--border)}.recharge-history td:first-child{padding-left:0}.recharge-history code{font-size:11px}.recharge-history td small{display:block;color:var(--text-muted);margin-top:5px}.recharge-pagination{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-top:16px;font-size:13px}@media(max-width:700px){.recharge-page{margin-top:16px;gap:16px}.recharge-panel{padding:20px}.recharge-heading{align-items:flex-start;gap:12px}.recharge-heading h1{font-size:26px}.recharge-heading p:not(.recharge-kicker){font-size:13px}.recharge-balance{gap:8px}.recharge-balance strong{font-size:22px}.recharge-packages{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.recharge-package{padding:16px}.recharge-summary{grid-template-columns:repeat(2,1fr)}}@media(prefers-reduced-motion:no-preference){.recharge-package{transition:border-color 220ms cubic-bezier(0,0,.2,1),background 220ms cubic-bezier(0,0,.2,1)}}
+.recharge-cta {
+  background: var(--cta-bg);
+  color: var(--cta-text);
+  box-shadow: var(--cta-shadow);
+}
+.recharge-cta:hover:not(:disabled) {
+  background: var(--cta-bg-hover);
+}
+.orders-table-wrap {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+.orders-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  --label-content: "内容";
+  --label-amount: "金额";
+  --label-status: "状态";
+  --label-action: "操作";
+}
+.orders-table th,
+.orders-table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  font-weight: 400;
+  vertical-align: middle;
+}
+.orders-table thead th {
+  border-bottom-color: var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.orders-table thead th.text-right,
+.orders-table td.text-right {
+  text-align: right;
+}
+@container (width < 600px) {
+  .orders-table,
+  .orders-table tbody,
+  .orders-table tr,
+  .orders-table th,
+  .orders-table td {
+    display: block;
+  }
+  .orders-table thead { display: none; }
+  .orders-table tbody { display: grid; gap: 10px; }
+  .orders-table tbody tr {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
+    overflow: hidden;
+  }
+  .orders-table tbody th.order-id-cell {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-surface);
+  }
+  .orders-table tbody td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 14px;
+    text-align: right;
+  }
+  .orders-table tbody td:last-child { border-bottom: 0; }
+  .orders-table tbody td::before {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .orders-table tbody td.order-content::before { content: var(--label-content); }
+  .orders-table tbody td.order-amount::before { content: var(--label-amount); }
+  .orders-table tbody td.order-status::before { content: var(--label-status); }
+  .orders-table tbody td.order-action::before { content: var(--label-action); }
+}
+.atelier-shimmer {
+  background: linear-gradient(110deg, var(--bg-elevated) 20%, var(--bg-hover) 50%, var(--bg-elevated) 80%);
+  background-size: 220% 100%;
+  animation: atelier-shimmer 1.7s linear infinite;
+}
+@keyframes atelier-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atelier-shimmer { animation: none; }
+}
 </style>

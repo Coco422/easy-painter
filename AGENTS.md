@@ -17,7 +17,7 @@ cd frontend && node --experimental-strip-types --test tests/media-state.test.mjs
 
 - Backend uses `uv` (not pip/venv). Run tests from `backend/` with `uv run pytest`.
 - Backend tests use `monkeypatch`/fake objects and in-memory SQLite fixtures — no live Postgres/Redis/RustFS needed. PostgreSQL locking and Flyway migrations need separate isolated rehearsal.
-- `frontend` has no test/lint script; `npm run build` = `vue-tsc --noEmit && vite build` (typecheck + build).
+- Frontend checks: `npm run test` (Node regression tests), `npm run typecheck` (application + Vite config), and `npm run build` (strict typecheck + Vite build); no lint script.
 - Production backup and disaster recovery use `scripts/backup-production.sh`; read `docs/backup-and-disaster-recovery.md` before changing or running recovery commands.
 
 ## Set up before running
@@ -34,7 +34,7 @@ cd frontend && node --experimental-strip-types --test tests/media-state.test.mjs
 - **DB schema is Flyway forward-only** migrations in `backend/db/migration/`. API startup must never run `create_all` or ad-hoc `ALTER TABLE`; schema changes go in new SQL migration files. `backend/db/init_db.py` only seeds (default user, models) — no schema.
 - Never rsync a live `data/postgres` directory. Production backups use a transaction-consistent `pg_dump`; only RustFS uses rsync hard-link incrementals, and Redis is intentionally not restored.
 - Job creation atomically writes job + precharge + negative credit tx + outbox event in one DB transaction; charges settle only on successful image delivery, refund fully otherwise.
-- Frontend has **no state-management library** — auth is a plain Vue `reactive()` in `lib/auth.ts`. Admin and selected shared components use naive-ui; public UI styling lives in `frontend/src/style.css`.
+- Frontend has **no state-management library** — auth is a plain Vue `reactive()` in `lib/auth.ts`. Admin and selected shared components use naive-ui; public UI styling enters through `frontend/src/style.css`, which imports semantic tokens, base rules and shell components from `frontend/src/styles/` (Tailwind CSS v4).
 
 ## Object storage
 

@@ -63,7 +63,7 @@ onBeforeUnmount(() => { epoch++ })
 </script>
 
 <template>
-  <main class="agent-page">
+  <section class="agent-page">
     <header class="agent-heading"><div><p class="agent-eyebrow">EASY PAINTER / AGENT CONNECT</p><h1>让你的 Agent，也会画图。</h1><p>在熟悉的对话里生成、修改图片，沿用本站账号与积分。</p></div><span class="agent-badge"><ShieldCheck :size="15" />独立授权 · 消费可控</span></header>
     <p v-if="error" role="alert" class="agent-message error">{{ error }}</p>
     <p v-if="notice" role="status" class="agent-message">{{ notice }}</p>
@@ -97,5 +97,5 @@ onBeforeUnmount(() => { epoch++ })
       </nav>
     </section>
     <section class="agent-resources"><div><p class="agent-eyebrow">SKILL + MCP</p><h2>接上工具，再教会它怎么用。</h2><p>Skill 帮助助手选择模型、估算消耗、组织描述和继续改图。首版提供 6 个工具，每次生成一张，失败按本站规则退款。</p></div><div class="agent-resource-links"><a href="/mcp/easy-painter-skill.zip" class="agent-button">下载 Easy Painter Skill<ArrowUpRight :size="15" /></a><a href="/llms-full.txt" target="_blank" rel="noopener" class="agent-button">AI 可读能力说明<ArrowUpRight :size="15" /></a></div></section>
-  </main>
+  </section>
 </template>

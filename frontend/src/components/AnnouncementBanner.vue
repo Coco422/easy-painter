@@ -24,24 +24,33 @@ watch(
 </script>
 
 <template>
-  <section v-if="announcements.length" class="announcement-stack" aria-label="系统通知" aria-live="polite">
+  <section
+    v-if="announcements.length"
+    class="relative z-10 mx-auto mt-3 grid w-full max-w-[1320px] gap-2 px-4 sm:px-6"
+    aria-label="系统通知"
+    aria-live="polite"
+  >
     <article
       v-for="announcement in announcements"
       :key="announcement.id"
-      class="announcement-banner"
-      :class="`announcement-${announcement.level}`"
+      class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 rounded-md border px-3.5 py-2.5 text-[13px] shadow-sm sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+      :class="announcement.level === 'critical'
+        ? 'border-error/35 bg-error-soft text-error'
+        : announcement.level === 'warning'
+          ? 'border-border-accent bg-accent-glow text-accent-strong'
+          : 'border-border bg-surface text-accent-strong'"
     >
-      <Info v-if="announcement.level === 'info'" :size="17" aria-hidden="true" />
-      <TriangleAlert v-else-if="announcement.level === 'warning'" :size="17" aria-hidden="true" />
-      <CircleAlert v-else :size="17" aria-hidden="true" />
-      <div class="announcement-copy">
-        <strong>{{ announcement.title }}</strong>
-        <span>{{ announcement.content }}</span>
+      <Info v-if="announcement.level === 'info'" :size="16" class="shrink-0" aria-hidden="true" />
+      <TriangleAlert v-else-if="announcement.level === 'warning'" :size="16" class="shrink-0" aria-hidden="true" />
+      <CircleAlert v-else :size="16" class="shrink-0" aria-hidden="true" />
+      <div class="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+        <strong class="shrink-0 text-[13px] font-semibold text-primary">{{ announcement.title }}</strong>
+        <span class="min-w-0 text-[12.5px] leading-relaxed text-secondary">{{ announcement.content }}</span>
       </div>
       <router-link
         v-if="announcement.audience === 'unbound_email' && authState.user && !authState.user.email"
         to="/profile"
-        class="announcement-action"
+        class="col-start-2 inline-flex items-center gap-1 text-[12.5px] font-semibold whitespace-nowrap text-current transition-opacity hover:opacity-75 sm:col-start-auto"
       >
         去绑定邮箱
         <ArrowRight :size="14" aria-hidden="true" />
@@ -49,77 +58,3 @@ watch(
     </article>
   </section>
 </template>
-
-<style scoped>
-.announcement-stack {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  gap: 8px;
-  max-width: 1200px;
-  margin: 12px auto 0;
-  padding: 0 24px;
-}
-
-.announcement-banner {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  padding: 9px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  box-shadow: var(--shadow-sm);
-}
-
-.announcement-info { border-color: var(--border-accent); color: var(--accent); }
-.announcement-warning { border-color: var(--border-accent); background: var(--accent-glow); color: var(--accent); }
-.announcement-critical { border-color: color-mix(in srgb, var(--error) 34%, transparent); background: var(--error-soft); color: var(--error); }
-
-.announcement-copy {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-}
-
-.announcement-copy strong {
-  flex: 0 0 auto;
-  color: var(--text-primary);
-  font-size: 13px;
-}
-
-.announcement-copy span {
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.55;
-}
-
-.announcement-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: currentColor;
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-  transition: opacity 160ms;
-}
-
-.announcement-action:hover { opacity: .72; }
-
-@media (max-width: 720px) {
-  .announcement-stack { padding: 0 16px; }
-  .announcement-banner { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
-  .announcement-copy { display: grid; gap: 3px; }
-  .announcement-action { grid-column: 2; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .announcement-action { transition: none; }
-}
-</style>

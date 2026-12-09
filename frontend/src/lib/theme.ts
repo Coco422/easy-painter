@@ -12,11 +12,12 @@ function getSystemPreference(): 'light' | 'dark' {
 
 function applyTheme(theme: 'light' | 'dark') {
   document.documentElement.dataset.theme = theme
+  document.documentElement.style.colorScheme = theme
 }
 
 export function initTheme() {
-  const stored = localStorage.getItem(THEME_KEY) as 'light' | 'dark' | null
-  themeState.current = stored ?? getSystemPreference()
+  const stored = localStorage.getItem(THEME_KEY)
+  themeState.current = stored === 'light' || stored === 'dark' ? stored : getSystemPreference()
   applyTheme(themeState.current)
 
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {

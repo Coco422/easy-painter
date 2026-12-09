@@ -8,7 +8,7 @@ Easy Painter is a text-to-image generation app with user authentication. Users s
 
 ## Tech Stack
 
-- **Frontend**: Vue 3 + Vite + TypeScript + vue-router
+- **Frontend**: Vue 3 + Vite + TypeScript + vue-router + Tailwind CSS v4
 - **Backend**: FastAPI + SQLAlchemy + Celery + Redis + PostgreSQL + RustFS
 - **Auth**: JWT (bcrypt password hashing, PyJWT tokens)
 - **Python tooling**: `uv` (dependency management), `pytest` (testing)
@@ -102,6 +102,7 @@ See `docs/creation-workspace.md` for usage and local mock preview.
 ### Agent / MCP
 
 - Codex setup uses one `mcp add ... --oauth-client-registration dcr` command, which starts OAuth automatically; do not immediately run a second `mcp login`. Connection management defaults to active grants and 10-row server pagination with inactive/all filters. `/agent/connections?page=...` returns page metadata; omitting `page` retains the legacy bounded array. State filtering uses the same revocation/expiry/resource/password rules as authorization; no schema change or automatic grant deduplication.
+- MCP recommends age-based polling: 10s before age 30s, 15s before age 120s, then 30s; terminal jobs return null. Idempotent replays retain the original job clock, and the web test waits for the returned interval even before its first query. Admin overview averages use successful jobs only: execution (start to finish) and total (creation to finish, including queue), with separate valid sample counts; existing P50/P95 semantics and the 10,000-row overview bound remain unchanged. Public-document empty 403 diagnostics and truthful client User-Agent examples live in `docs/mcp-integration.md`.
 - MCP uses the official SDK at `/api/mcp`, separate resource-bound opaque OAuth credentials and Flyway V12 additive tables. Empty `MCP_PUBLIC_URL` disables access; production requires the exact canonical HTTPS endpoint. Setup, protocol and local preview: `docs/mcp-integration.md`.
 - Lock owner then grant. Agent usage, job, credit reservation and outbox must commit together through `create_generation_job`; enforce per-job caps and available balance, never daily spending limits. The legacy V12 `daily_limit` column only satisfies its storage constraint and is not a budget. Scope idempotency to the grant and preserve exact request parameters before paid calls.
 - Never accept website JWTs at MCP or agent credentials at browser APIs. Check grant/password/resource/expiry on every call and result media access. SDK transport auth does not authorize business actions by itself.
@@ -125,7 +126,7 @@ See `docs/creation-workspace.md` for usage and local mock preview.
 - Portfolio/favorite media prefer a live independent community copy; original deletion cannot delete the curated object or its thumbnail.
 - Sharing requires live public media: public portfolios share their portfolio URL, while permanent community copies share their independent media URL. Private originals cannot be shared, and share payloads never include owner-only prompts or authenticated media URLs. Frontend sharing/media regression checks: `cd frontend && node --experimental-strip-types --test tests/*.test.mjs`.
 - Lists use stored 640px WebP thumbnails; `artwork_media_routes` authorizes before conditional 304/HEAD. Private media use stable URLs and `private, no-cache, must-revalidate`; metadata uses `private, no-store`.
-- `ProtectedImage` gates requests on expiry, aborts when invalid, and retries only transient errors once. Its opt-in `preview` uses `ImageViewer` + the existing Naive UI `NImagePreview` for original-image zoom/pan/rotation at artwork, inspiration and admin detail entrances. The viewer receives the authorized Blob URL, never the original private URL; close and release it on expiry/source/account changes or unmount. Toolbar actions and transforms remain library-owned, while named buttons and top-layer Escape handling preserve access and modal behavior. Never fetch from a template/render helper. `useMediaClock` shares the timer. Old gallery components remain for compatibility but are not routed.
+- `ProtectedImage` gates requests on expiry, aborts when invalid, and retries only transient errors once. Its opt-in `preview` uses `ImageViewer` + the existing Naive UI `NImagePreview` for original-image zoom/pan/rotation at artwork, inspiration and admin detail entrances. The viewer receives the authorized Blob URL, never the original private URL; close and release it on expiry/source/account changes or unmount. Toolbar actions and transforms remain library-owned, while named buttons and top-layer Escape handling preserve access and modal behavior. Never fetch from a template/render helper. `useMediaClock` shares the timer. Unused legacy gallery components have been removed; routed galleries use `ArtworkLibraryPage.vue`.
 - See `docs/v0.19.0-release.md` for rollout, bounded thumbnail warmup, and verification evidence.
 
 ### Announcement Logic
@@ -172,7 +173,10 @@ See `docs/creation-workspace.md` for usage and local mock preview.
 
 ### Frontend Structure (`frontend/src/`)
 
-- `App.vue` — Router shell with persistent header
+- `App.vue` — Router shell, global Naive UI theme provider, toast and confirmation hosts
+- `styles/tokens.css`, `styles/base.css`, `styles/shell.css` — Light/dark semantic tokens, Tailwind v4 bindings and shared shell rules, imported by `style.css`
+- `components/ui/BaseDialog.vue` — Native top-layer modal with preview suspension; confirmations use a separate native dialog, and notifications move into the active modal
+- `composables/useCanvasInteractions.ts` — Canvas gestures, selection, zoom and keyboard handling; modal dialogs isolate global shortcuts
 - `router.ts` — Vue Router config
 - `pages/CreatePage.vue` — Two-column creation workspace, presets, New Drawing and result selection. `useCreationVersions.ts` owns account-scoped ancestry and safe edit requests; `CreationVersions.vue` presents recent-batch navigation, progress/billing, candidates and version branches. Accepted jobs retain browser-local batch membership and per-job polling.
 - `pages/InspirationPage.vue` — Permanent community feed

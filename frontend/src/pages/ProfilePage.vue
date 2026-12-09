@@ -1,10 +1,31 @@
 <script setup lang="ts">
-import { ArrowUpRight, Wallet } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  ArrowUpRight,
+  BadgeCheck,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Copy,
+  ExternalLink,
+  Gift,
+  Heart,
+  History,
+  ImagePlus,
+  Images,
+  Mail,
+  Receipt,
+  Scale,
+  ShieldCheck,
+  Sparkles,
+  Wallet,
+} from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { fetchCurrentUser } from '@/lib/auth'
-import { authState } from '@/lib/auth'
+import { toast } from '@/composables/useToast'
 import {
   ApiError,
   bindEmail as bindVerifiedEmail,
@@ -13,6 +34,7 @@ import {
   requestBindEmailCode,
   updateProfile,
 } from '@/lib/api'
+import { authState, fetchCurrentUser } from '@/lib/auth'
 import type { CreditTransactionItem } from '@/lib/types'
 
 const redeemInput = ref('')
@@ -26,7 +48,9 @@ const usernameChangeConfirmed = ref(false)
 const isPublic = ref(false)
 const profileSaving = ref(false)
 const profileFeedback = ref('')
+const profileError = ref(false)
 const galleryCopied = ref(false)
+
 const bindEmailInput = ref('')
 const bindCodeInput = ref('')
 const bindCodeSentTo = ref('')
@@ -36,13 +60,19 @@ const bindCountdown = ref(0)
 const bindFeedback = ref('')
 const bindSuccess = ref(false)
 let bindCountdownTimer: number | null = null
+let copyTimer: number | null = null
 
 const router = useRouter()
+
+const userDisplayName = computed(() => authState.user?.display_name || authState.user?.username || '我的账户')
+const avatarInitial = computed(() => userDisplayName.value.trim().charAt(0).toUpperCase() || '画')
+
 const galleryUrl = computed(() => {
   const username = authState.user?.username
   if (!username) return ''
   return `${window.location.origin}/gallery/${encodeURIComponent(username)}`
 })
+
 const normalizedBindEmail = computed(() => bindEmailInput.value.trim().toLowerCase())
 const bindEmailValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedBindEmail.value))
 const bindCodeValid = computed(() => /^\d{6}$/.test(bindCodeInput.value.trim()))
@@ -50,7 +80,8 @@ const bindCodeValid = computed(() => /^\d{6}$/.test(bindCodeInput.value.trim()))
 const transactions = ref<CreditTransactionItem[]>([])
 const totalTransactions = ref(0)
 const currentPage = ref(1)
-const loadingHistory = ref(false)
+const loadingHistory = ref(true)
+const totalPages = computed(() => Math.max(1, Math.ceil(totalTransactions.value / 20)))
 
 async function loadHistory(page = 1) {
   loadingHistory.value = true
@@ -80,6 +111,7 @@ async function handleRedeem() {
     redeemFeedback.value = `兑换成功！获得 ${result.added} 丝，当前余额 ${result.credits} 丝。`
     redeemSuccess.value = true
     redeemInput.value = ''
+    toast.success(`兑换成功，已入账 ${result.added} 丝`)
     await fetchCurrentUser()
     await loadHistory()
   } catch (error) {
@@ -94,16 +126,20 @@ async function handleSaveProfile() {
   const nextUsername = usernameInput.value.trim()
   const usernameChanged = nextUsername !== authState.user?.username
   profileFeedback.value = ''
+  profileError.value = false
   if (usernameChanged && !/^[a-z][a-z0-9_]{2,31}$/.test(nextUsername)) {
     profileFeedback.value = '用户名须为 3–32 位小写字母、数字或下划线，且以字母开头。'
+    profileError.value = true
     return
   }
   if (usernameChanged && nextUsername === 'public') {
     profileFeedback.value = '该用户名为系统保留名称，请换一个。'
+    profileError.value = true
     return
   }
   if (usernameChanged && !usernameChangeConfirmed.value) {
     profileFeedback.value = '修改用户名会改变画廊地址，请先确认旧链接将失效。'
+    profileError.value = true
     return
   }
   profileSaving.value = true
@@ -118,8 +154,10 @@ async function handleSaveProfile() {
     usernameChangeConfirmed.value = false
     galleryCopied.value = false
     profileFeedback.value = '资料已更新。'
+    toast.success('个人资料已保存')
   } catch (error) {
     profileFeedback.value = error instanceof Error ? error.message : '保存失败。'
+    profileError.value = true
   } finally {
     profileSaving.value = false
   }
@@ -165,6 +203,7 @@ async function handleRequestBindCode() {
     bindCodeSentTo.value = normalizedBindEmail.value
     bindFeedback.value = `验证码已发送至 ${bindCodeSentTo.value}。`
     bindSuccess.value = true
+    toast.success('验证码已发送，请查收邮箱')
     startBindCountdown(result.retry_after)
   } catch (error) {
     bindFeedback.value = error instanceof Error ? error.message : '验证码发送失败。'
@@ -201,6 +240,7 @@ async function handleBindEmail() {
     await fetchCurrentUser()
     bindFeedback.value = '邮箱已验证并绑定。'
     bindSuccess.value = true
+    toast.success('邮箱已验证并绑定')
     bindCodeInput.value = ''
     bindCodeSentTo.value = ''
     stopBindCountdown()
@@ -217,16 +257,11 @@ async function copyGalleryLink() {
   try {
     await navigator.clipboard.writeText(galleryUrl.value)
     galleryCopied.value = true
-    setTimeout(() => { galleryCopied.value = false }, 2000)
+    toast.success('画廊链接已复制到剪贴板')
+    if (copyTimer !== null) window.clearTimeout(copyTimer)
+    copyTimer = window.setTimeout(() => { galleryCopied.value = false }, 2000)
   } catch {
-    const input = document.createElement('input')
-    input.value = galleryUrl.value
-    document.body.appendChild(input)
-    input.select()
-    document.execCommand('copy')
-    document.body.removeChild(input)
-    galleryCopied.value = true
-    setTimeout(() => { galleryCopied.value = false }, 2000)
+    toast.warning('浏览器阻止了剪贴板访问，请手动复制画廊链接')
   }
 }
 
@@ -265,251 +300,716 @@ onMounted(async () => {
   await loadHistory()
 })
 
-onBeforeUnmount(stopBindCountdown)
+onBeforeUnmount(() => {
+  stopBindCountdown()
+  if (copyTimer !== null) window.clearTimeout(copyTimer)
+})
 </script>
 
 <template>
-  <div class="profile-page">
-    <div class="profile-heading">
-      <h1 class="profile-title">个人中心</h1>
-      <p>管理钱包、账户资料与创作权益。</p>
-    </div>
-
-    <div class="profile-grid">
-      <!-- Credits card -->
-      <section class="profile-card credits-card">
-        <p class="card-label wallet-label"><Wallet :size="16" aria-hidden="true" />我的钱包</p>
-        <p class="credits-value">{{ authState.user?.credits ?? 0 }}<span class="credits-unit">丝</span></p>
-        <p class="credits-hint">每张图片消耗模型对应灵感丝线</p>
-        <a href="#redeem" class="secondary-button wallet-recharge">兑换卡入账<ArrowUpRight :size="16" aria-hidden="true" /></a>
-      </section>
-
-      <!-- Redeem card -->
-      <section id="redeem" class="profile-card redeem-card">
-        <p class="card-label">兑换灵感丝线</p>
-        <p class="redeem-hint">输入代理商提供的兑换卡，额度将存入当前账户。</p>
-        <div class="redeem-row">
-          <input
-            v-model="redeemInput"
-            type="text"
-            class="redeem-input"
-            placeholder="输入兑换码"
-            maxlength="64"
-            :disabled="redeeming"
-            @keyup.enter="handleRedeem"
-          />
-          <button class="primary-button" :disabled="redeeming" @click="handleRedeem">
-            {{ redeeming ? '兑换中...' : '兑换' }}
-          </button>
+  <section class="mx-auto w-full max-w-[1120px] pb-12">
+    <!-- Account Overview Hero Strip -->
+    <header class="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <div class="flex min-w-0 items-center gap-4">
+        <div
+          class="grid h-14 w-14 shrink-0 place-items-center rounded-full border border-border-accent bg-accent-soft font-display text-[22px] font-bold text-accent-strong"
+          aria-hidden="true"
+        >
+          {{ avatarInitial }}
         </div>
-        <p v-if="redeemFeedback" class="redeem-feedback" :class="{ success: redeemSuccess }">
-          {{ redeemFeedback }}
-        </p>
-      </section>
-
-      <!-- Profile card -->
-      <section v-if="authState.user?.group" class="profile-card group-policy-card">
-        <div class="group-policy-heading">
-          <p class="card-label">当前用户组</p>
-          <strong class="group-policy-badge">{{ authState.user.group.name }}</strong>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="m-0 truncate font-display text-[24px] font-semibold leading-tight text-primary sm:text-[26px]">
+              {{ userDisplayName }}
+            </h1>
+            <span
+              v-if="authState.user?.group?.name"
+              class="inline-flex items-center gap-1 rounded-full border border-border-accent bg-accent-soft px-2.5 py-0.5 text-[11.5px] font-semibold text-accent-strong"
+            >
+              <BadgeCheck :size="12.5" aria-hidden="true" />
+              {{ authState.user.group.name }}
+            </span>
+          </div>
+          <p class="mt-1 mb-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-secondary">
+            <span v-if="authState.user?.username" class="font-mono text-[12.5px] text-muted">@{{ authState.user.username }}</span>
+            <span v-if="authState.user?.email" class="inline-flex items-center gap-1 text-[12.5px] text-success">
+              <ShieldCheck :size="13" aria-hidden="true" />
+              {{ authState.user.email }}
+            </span>
+            <span v-else class="text-[12.5px] text-muted">尚未绑定邮箱</span>
+          </p>
         </div>
-        <dl class="group-policy-grid">
-          <div><dt>结算倍率</dt><dd>{{ (authState.user.group.billing_multiplier_bps / 10000).toLocaleString(undefined, { maximumFractionDigits: 2 }) }}<small>×</small></dd></div>
-          <div><dt>生成图保留</dt><dd>{{ authState.user.group.generated_retention_hours }}<small>小时</small></dd></div>
-          <div><dt>参考图保留</dt><dd>{{ authState.user.group.reference_retention_hours }}<small>小时</small></dd></div>
-          <div><dt>参考图上限</dt><dd>{{ authState.user.group.max_reference_images }}<small>张</small></dd></div>
-        </dl>
-        <p class="field-hint">分组策略仅影响后续创作与上传，已生成内容的价格和保留期不会变更。</p>
-      </section>
+      </div>
 
-      <section class="profile-card profile-edit-card">
-        <p class="card-label">基本资料</p>
-        <label class="field-label">
-          <span>用户名</span>
-          <input v-model.trim="usernameInput" type="text" class="field-input" maxlength="32" autocomplete="username" spellcheck="false" @input="usernameChangeConfirmed = false" />
-        </label>
-        <p class="field-hint">3–32 位小写字母、数字或下划线，以字母开头。用户名不可重复，用于画廊链接；登录建议使用邮箱。</p>
-        <label v-if="usernameInput.trim() !== authState.user?.username" class="field-checkbox">
-          <input v-model="usernameChangeConfirmed" type="checkbox" />
-          <span>我了解修改用户名后画廊地址会变化，旧链接将失效。</span>
-        </label>
-        <label class="field-label">
-          <span>显示名称</span>
-          <input v-model="displayName" type="text" class="field-input" maxlength="128" placeholder="留空则使用用户名" />
-        </label>
-        <label class="field-checkbox">
-          <input v-model="isPublic" type="checkbox" />
-          <span>公开作品总开关（允许展示个人画廊和投稿社区）</span>
-        </label>
-        <p class="field-hint">
-          开启后，已加入个人画廊的作品对外可见；你也可以主动投稿社区，审核通过后独立长期保存。
-          关闭后个人画廊隐藏，待审投稿自动撤回；已经审核收录的社区副本继续保留。
-        </p>
-        <div v-if="isPublic && galleryUrl" class="gallery-link-row">
-          <code class="gallery-link-url">{{ galleryUrl }}</code>
-          <button class="ghost-button" @click="copyGalleryLink">
-            {{ galleryCopied ? '已复制' : '复制链接' }}
-          </button>
-          <button class="ghost-button" @click="router.push(`/gallery/${encodeURIComponent(authState.user?.username ?? '')}`)">
-            前往画廊
-          </button>
-        </div>
-        <div class="profile-actions">
-          <button class="secondary-button" :disabled="profileSaving" @click="handleSaveProfile">
-            {{ profileSaving ? '保存中...' : '保存' }}
-          </button>
-          <span v-if="profileFeedback" class="profile-feedback">{{ profileFeedback }}</span>
-        </div>
-      </section>
+      <nav class="flex flex-wrap items-center gap-2" aria-label="快捷入口">
+        <router-link
+          to="/history"
+          class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-elevated px-3.5 text-[12.5px] font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+        >
+          <History :size="13.5" aria-hidden="true" />
+          生图历史
+        </router-link>
+        <router-link
+          to="/gallery"
+          class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-elevated px-3.5 text-[12.5px] font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+        >
+          <Images :size="13.5" aria-hidden="true" />
+          我的画廊
+        </router-link>
+        <router-link
+          to="/favorites"
+          class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-elevated px-3.5 text-[12.5px] font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+        >
+          <Heart :size="13.5" aria-hidden="true" />
+          我的收藏
+        </router-link>
+        <router-link
+          to="/recharge/return"
+          class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-elevated px-3.5 text-[12.5px] font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+        >
+          <Receipt :size="13.5" aria-hidden="true" />
+          历史订单
+        </router-link>
+      </nav>
+    </header>
 
-      <section class="profile-card email-card">
-        <div class="email-binding-panel" :class="{ verified: Boolean(authState.user?.email) }">
-          <div class="email-binding-heading">
-            <div>
-              <span class="email-binding-label">账号邮箱</span>
-              <strong>{{ authState.user?.email ? '邮箱已绑定' : '绑定邮箱以保护账号' }}</strong>
+    <!-- Bento Row 1: Wallet + Redemption -->
+    <div class="mb-5 grid grid-cols-1 gap-5 lg:grid-cols-[1fr_1.15fr]">
+      <!-- Wallet Balance Card -->
+      <section class="wallet-hero-card relative overflow-hidden rounded-xl border border-border-accent/60 bg-surface p-6 shadow-sm">
+        <div class="pointer-events-none absolute -top-12 -right-12 h-40 w-40 rounded-full bg-accent/12 blur-2xl" aria-hidden="true" />
+        <div class="relative z-10 flex h-full flex-col justify-between gap-5">
+          <div>
+            <p class="m-0 flex items-center gap-2 font-mono text-[11.5px] font-semibold tracking-[0.1em] text-accent-strong uppercase">
+              <Wallet :size="15" aria-hidden="true" />
+              灵感钱包 · WALLET
+            </p>
+            <div class="mt-4 flex items-baseline gap-2.5">
+              <strong class="font-mono text-[44px] leading-none font-bold tracking-tight text-accent-strong tabular-nums">
+                {{ authState.user?.credits ?? 0 }}
+              </strong>
+              <span class="text-[15px] font-medium text-secondary">灵感丝线</span>
             </div>
-            <span class="email-status-tag">{{ authState.user?.email ? '已验证' : '未绑定' }}</span>
+            <p class="mt-2.5 mb-0 text-[13px] leading-relaxed text-secondary">
+              按所选模型与清晰度预扣结算，生成失败将全额自动退回账户。
+            </p>
           </div>
 
-          <template v-if="authState.user?.email">
-            <code class="verified-email">{{ authState.user.email }}</code>
-            <p class="email-binding-hint">已绑定邮箱不能在个人中心自行更换；如需更换，请联系管理员处理。</p>
-          </template>
+          <div class="flex flex-wrap items-center gap-2.5">
+            <router-link
+              to="/create"
+              class="profile-cta inline-flex h-10 items-center gap-1.5 rounded-md px-4 text-[13.5px] font-semibold transition-all hover:brightness-105"
+            >
+              <Sparkles :size="14.5" aria-hidden="true" />
+              前往创作台
+            </router-link>
+            <a
+              href="#redeem"
+              class="inline-flex h-10 items-center gap-1 rounded-md border border-border bg-elevated px-3.5 text-[13px] font-medium text-primary transition-colors hover:border-border-accent hover:bg-hover"
+            >
+              兑换卡入账
+              <ArrowUpRight :size="14" aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+      </section>
 
-          <template v-else>
-            <p class="email-binding-hint">验证码会发送到目标邮箱。服务端会按邮箱、IP 和当前账号限制发送频率。</p>
-            <label class="field-label email-binding-field">
-              <span>邮箱地址</span>
-              <span class="email-field-row">
+      <!-- Redeem Code Card -->
+      <section id="redeem" class="flex flex-col justify-between rounded-xl border border-border bg-surface p-6 shadow-sm">
+        <div>
+          <p class="m-0 flex items-center gap-2 font-mono text-[11.5px] font-semibold tracking-[0.1em] text-muted uppercase">
+            <Gift :size="15" class="text-accent-strong" aria-hidden="true" />
+            兑换卡入账 · REDEEM
+          </p>
+          <h2 class="mt-2.5 mb-0 font-display text-[20px] font-semibold text-primary">兑换灵感丝线</h2>
+          <p class="mt-1.5 mb-5 text-[13px] leading-relaxed text-secondary">
+            输入渠道或代理商提供的兑换卡码，额度将即时存入当前账户余额。
+          </p>
+        </div>
+
+        <form class="grid gap-3" @submit.prevent="handleRedeem">
+          <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <input
+              v-model="redeemInput"
+              type="text"
+              aria-label="兑换码"
+              placeholder="输入兑换卡码…"
+              maxlength="64"
+              spellcheck="false"
+              autocomplete="off"
+              :disabled="redeeming"
+              class="atelier-field font-mono text-[13.5px] tracking-wide"
+            />
+            <button
+              type="submit"
+              class="profile-cta inline-flex h-[42px] min-w-[108px] items-center justify-center rounded-sm px-5 text-[13.5px] font-semibold transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="redeeming"
+            >
+              {{ redeeming ? '兑换中…' : '立即兑换' }}
+            </button>
+          </div>
+          <p
+            v-if="redeemFeedback"
+            role="status"
+            class="m-0 flex items-center gap-1.5 text-[13px]"
+            :class="redeemSuccess ? 'text-success' : 'text-error'"
+          >
+            <CheckCircle2 v-if="redeemSuccess" :size="15" class="shrink-0" aria-hidden="true" />
+            <AlertCircle v-else :size="15" class="shrink-0" aria-hidden="true" />
+            <span>{{ redeemFeedback }}</span>
+          </p>
+        </form>
+      </section>
+    </div>
+
+    <!-- Bento Row 2: User Group Policy Metrics -->
+    <section
+      v-if="authState.user?.group"
+      class="mb-5 rounded-xl border border-border bg-surface p-5 shadow-sm sm:p-6"
+    >
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p class="m-0 font-mono text-[11px] font-semibold tracking-[0.1em] text-muted uppercase">
+            GROUP POLICY
+          </p>
+          <h2 class="mt-1 mb-0 font-display text-[18px] font-semibold text-primary">
+            当前权益分组 · {{ authState.user.group.name }}
+          </h2>
+        </div>
+        <span class="text-[12px] text-muted">分组策略仅作用于后续创作与上传，已生成内容不变</span>
+      </div>
+
+      <dl class="m-0 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div class="rounded-md border border-border bg-elevated/60 p-4">
+          <dt class="flex items-center gap-1.5 text-[12px] text-muted">
+            <Scale :size="13.5" class="text-accent-strong" aria-hidden="true" />
+            结算倍率
+          </dt>
+          <dd class="m-0 mt-2 font-mono text-[24px] font-semibold text-primary tabular-nums">
+            {{ (authState.user.group.billing_multiplier_bps / 10000).toLocaleString(undefined, { maximumFractionDigits: 2 }) }}
+            <small class="ml-1 font-sans text-[12px] font-normal text-secondary">×</small>
+          </dd>
+        </div>
+        <div class="rounded-md border border-border bg-elevated/60 p-4">
+          <dt class="flex items-center gap-1.5 text-[12px] text-muted">
+            <Clock :size="13.5" class="text-accent-strong" aria-hidden="true" />
+            生成图保留
+          </dt>
+          <dd class="m-0 mt-2 font-mono text-[24px] font-semibold text-primary tabular-nums">
+            {{ authState.user.group.generated_retention_hours }}
+            <small class="ml-1 font-sans text-[12px] font-normal text-secondary">小时</small>
+          </dd>
+        </div>
+        <div class="rounded-md border border-border bg-elevated/60 p-4">
+          <dt class="flex items-center gap-1.5 text-[12px] text-muted">
+            <Clock :size="13.5" class="text-accent-strong" aria-hidden="true" />
+            参考图保留
+          </dt>
+          <dd class="m-0 mt-2 font-mono text-[24px] font-semibold text-primary tabular-nums">
+            {{ authState.user.group.reference_retention_hours }}
+            <small class="ml-1 font-sans text-[12px] font-normal text-secondary">小时</small>
+          </dd>
+        </div>
+        <div class="rounded-md border border-border bg-elevated/60 p-4">
+          <dt class="flex items-center gap-1.5 text-[12px] text-muted">
+            <ImagePlus :size="13.5" class="text-accent-strong" aria-hidden="true" />
+            参考图上限
+          </dt>
+          <dd class="m-0 mt-2 font-mono text-[24px] font-semibold text-primary tabular-nums">
+            {{ authState.user.group.max_reference_images }}
+            <small class="ml-1 font-sans text-[12px] font-normal text-secondary">张</small>
+          </dd>
+        </div>
+      </dl>
+    </section>
+
+    <!-- Bento Row 3: Profile Settings + Account Security -->
+    <div class="mb-5 grid grid-cols-1 gap-5 lg:grid-cols-[1.15fr_1fr]">
+      <!-- Basic Profile & Public Gallery Switch -->
+      <section class="rounded-xl border border-border bg-surface p-6 shadow-sm">
+        <p class="m-0 font-mono text-[11px] font-semibold tracking-[0.1em] text-muted uppercase">
+          PROFILE &amp; GALLERY
+        </p>
+        <h2 class="mt-1 mb-5 font-display text-[19px] font-semibold text-primary">基本资料与画廊公开设置</h2>
+
+        <form class="grid gap-4" @submit.prevent="handleSaveProfile">
+          <div class="grid gap-1.5">
+            <label for="profile-username" class="text-[13px] font-semibold text-secondary">用户名</label>
+            <input
+              id="profile-username"
+              v-model.trim="usernameInput"
+              type="text"
+              maxlength="32"
+              autocomplete="username"
+              spellcheck="false"
+              class="atelier-field"
+              @input="usernameChangeConfirmed = false"
+            />
+            <p class="m-0 text-[12px] leading-relaxed text-muted">
+              3–32 位小写字母、数字或下划线，以字母开头。用于公开画廊网址；登录建议使用邮箱。
+            </p>
+          </div>
+
+          <label
+            v-if="usernameInput.trim() !== authState.user?.username"
+            class="flex cursor-pointer items-start gap-2.5 rounded-md border border-border-accent bg-accent-glow p-3 text-[12.5px] leading-relaxed text-primary"
+          >
+            <input v-model="usernameChangeConfirmed" type="checkbox" class="mt-0.5 h-4 w-4 shrink-0 accent-accent" />
+            <span>我了解修改用户名后画廊地址会变化，旧分享链接将失效。</span>
+          </label>
+
+          <div class="grid gap-1.5">
+            <label for="profile-display-name" class="text-[13px] font-semibold text-secondary">显示名称</label>
+            <input
+              id="profile-display-name"
+              v-model="displayName"
+              type="text"
+              maxlength="128"
+              autocomplete="name"
+              placeholder="留空则使用用户名"
+              class="atelier-field"
+            />
+          </div>
+
+          <div class="rounded-lg border border-border bg-elevated/60 p-4">
+            <label class="flex cursor-pointer items-start gap-2.5 text-[13.5px] font-semibold text-primary">
+              <input v-model="isPublic" type="checkbox" class="mt-0.5 h-4 w-4 shrink-0 accent-accent" />
+              <span>公开作品总开关（允许展示个人画廊和投稿社区）</span>
+            </label>
+            <p class="mt-2 mb-0 text-[12px] leading-relaxed text-secondary">
+              开启后，已加入个人画廊的作品对外可见，也可投稿社区长期收录。关闭后个人画廊隐藏且待审投稿自动撤回，已收录的社区副本不受影响。
+            </p>
+
+            <div v-if="isPublic && galleryUrl" class="mt-3 flex flex-wrap items-center gap-2">
+              <code class="min-w-0 flex-1 truncate rounded-sm border border-border bg-surface px-2.5 py-1.5 font-mono text-[12px] text-secondary">
+                {{ galleryUrl }}
+              </code>
+              <button
+                type="button"
+                class="inline-flex h-8 items-center gap-1 rounded-sm border border-border bg-surface px-2.5 text-[12px] font-medium text-secondary transition-colors hover:border-border-strong hover:text-primary"
+                @click="copyGalleryLink"
+              >
+                <Check v-if="galleryCopied" :size="13" class="text-success" aria-hidden="true" />
+                <Copy v-else :size="13" aria-hidden="true" />
+                {{ galleryCopied ? '已复制' : '复制' }}
+              </button>
+              <button
+                type="button"
+                class="inline-flex h-8 items-center gap-1 rounded-sm border border-border-accent bg-accent-soft px-2.5 text-[12px] font-semibold text-accent-strong transition-colors hover:bg-accent-glow"
+                @click="router.push(`/gallery/${encodeURIComponent(authState.user?.username ?? '')}`)"
+              >
+                前往画廊
+                <ExternalLink :size="12" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="submit"
+              class="profile-cta inline-flex h-10 min-w-[116px] items-center justify-center rounded-sm px-5 text-[13.5px] font-semibold transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="profileSaving"
+            >
+              {{ profileSaving ? '保存中…' : '保存资料' }}
+            </button>
+            <span
+              v-if="profileFeedback"
+              role="status"
+              class="text-[13px]"
+              :class="profileError ? 'text-error' : 'text-success'"
+            >
+              {{ profileFeedback }}
+            </span>
+          </div>
+        </form>
+      </section>
+
+      <!-- Account Security / Email Binding -->
+      <section class="flex flex-col rounded-xl border border-border bg-surface p-6 shadow-sm">
+        <div class="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <p class="m-0 flex items-center gap-1.5 font-mono text-[11px] font-semibold tracking-[0.1em] text-muted uppercase">
+              <Mail :size="13.5" class="text-accent-strong" aria-hidden="true" />
+              ACCOUNT SECURITY
+            </p>
+            <h2 class="mt-1 mb-0 font-display text-[19px] font-semibold text-primary">
+              {{ authState.user?.email ? '账号邮箱已保护' : '绑定邮箱以保护账号' }}
+            </h2>
+          </div>
+          <span
+            class="shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold"
+            :class="authState.user?.email
+              ? 'border-success/35 bg-success-soft text-success'
+              : 'border-border-accent bg-accent-soft text-accent-strong'"
+          >
+            {{ authState.user?.email ? '已验证' : '未绑定' }}
+          </span>
+        </div>
+
+        <template v-if="authState.user?.email">
+          <div class="rounded-lg border border-success/25 bg-success-soft/60 p-4">
+            <p class="m-0 text-[12px] font-medium text-secondary">当前已验证邮箱</p>
+            <code class="mt-2 block w-fit max-w-full break-all rounded-sm border border-border bg-surface px-3 py-1.5 font-mono text-[13.5px] font-semibold text-primary">
+              {{ authState.user.email }}
+            </code>
+            <p class="mt-3 mb-0 text-[12.5px] leading-relaxed text-secondary">
+              已绑定邮箱可用于登录与找回密码，暂不支持在个人中心自行更换；如需更改请联系管理员协助处理。
+            </p>
+          </div>
+        </template>
+
+        <template v-else>
+          <p class="mt-0 mb-4 text-[13px] leading-relaxed text-secondary">
+            绑定邮箱后支持邮箱直接登录与自助找回密码。验证码发送受邮箱、IP 与账号频率保护。
+          </p>
+
+          <div class="grid gap-4">
+            <div class="grid gap-1.5">
+              <label for="bind-email-input" class="text-[13px] font-semibold text-secondary">邮箱地址</label>
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_124px]">
                 <input
+                  id="bind-email-input"
                   v-model="bindEmailInput"
                   type="email"
-                  class="field-input"
                   autocomplete="email"
+                  spellcheck="false"
                   maxlength="320"
                   placeholder="name@example.com"
                   :disabled="bindSaving"
+                  class="atelier-field"
                   @input="handleBindEmailInput"
                   @keyup.enter="handleRequestBindCode"
                 />
                 <button
                   type="button"
-                  class="email-code-button"
+                  class="inline-flex h-[42px] items-center justify-center rounded-sm border border-border-accent bg-accent-soft px-3 text-[12.5px] font-semibold whitespace-nowrap text-accent-strong transition-colors hover:bg-accent-glow disabled:cursor-not-allowed disabled:opacity-50"
                   :disabled="bindSending || bindSaving || bindCountdown > 0"
                   @click="handleRequestBindCode"
                 >
                   {{ bindCountdown > 0 ? `${bindCountdown}s 后重试` : bindSending ? '发送中…' : '发送验证码' }}
                 </button>
-              </span>
-            </label>
-            <label class="field-label email-binding-field">
-              <span>邮箱验证码</span>
-              <span class="email-field-row">
+              </div>
+            </div>
+
+            <div class="grid gap-1.5">
+              <label for="bind-code-input" class="text-[13px] font-semibold text-secondary">邮箱验证码</label>
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_124px]">
                 <input
+                  id="bind-code-input"
                   v-model="bindCodeInput"
                   inputmode="numeric"
                   autocomplete="one-time-code"
-                  class="field-input email-code-input"
                   maxlength="6"
                   placeholder="6 位数字"
                   :disabled="bindSaving"
+                  class="atelier-field font-mono tracking-[0.16em]"
                   @keyup.enter="handleBindEmail"
                 />
                 <button
                   type="button"
-                  class="secondary-button email-bind-button"
+                  class="profile-cta inline-flex h-[42px] items-center justify-center rounded-sm px-3 text-[12.5px] font-semibold whitespace-nowrap transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
                   :disabled="bindSaving || !bindCodeValid || normalizedBindEmail !== bindCodeSentTo"
                   @click="handleBindEmail"
                 >
                   {{ bindSaving ? '验证中…' : '验证并绑定' }}
                 </button>
-              </span>
-            </label>
-          </template>
+              </div>
+            </div>
+          </div>
+        </template>
 
-          <p v-if="bindFeedback" class="email-binding-feedback" :class="{ success: bindSuccess }">
-            {{ bindFeedback }}
-          </p>
-        </div>
+        <p
+          v-if="bindFeedback"
+          role="status"
+          class="mt-3 mb-0 text-[12.5px] leading-relaxed"
+          :class="bindSuccess ? 'text-success' : 'text-error'"
+        >
+          {{ bindFeedback }}
+        </p>
       </section>
-
     </div>
-    <section class="profile-card history-card">
-      <p class="card-label">消费记录</p>
-      <div v-if="loadingHistory" class="history-loading">加载中...</div>
-      <div v-else-if="transactions.length === 0" class="history-empty">暂无记录</div>
-      <table v-else class="history-table">
-        <thead>
-          <tr>
-            <th>时间</th>
-            <th>类型</th>
-            <th>模型 / 账务</th>
-            <th>变动</th>
-            <th>余额</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="txn in transactions" :key="txn.id">
-            <td>{{ formatTime(txn.created_at) }}</td>
-            <td><strong class="txn-type">{{ transactionTypeLabel(txn.transaction_type) }}</strong></td>
-            <td>
-              <span class="txn-model">{{ txn.model_label || '-' }}</span>
-              <small v-if="txn.billing_status" class="txn-billing-status" :class="`is-${txn.billing_status}`">
-                {{ billingStatusLabel(txn.billing_status) }}
-              </small>
-            </td>
-            <td :class="txn.amount > 0 ? 'txn-positive' : 'txn-negative'">
-              {{ txn.amount > 0 ? '+' : '' }}{{ txn.amount }}
-            </td>
-            <td>{{ txn.balance_after }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <div v-if="totalTransactions > 20" class="history-pagination">
+
+    <!-- Bento Row 4: Responsive Ledger Table (Container Query Stacked on Mobile) -->
+    <section class="rounded-xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p class="m-0 font-mono text-[11px] font-semibold tracking-[0.1em] text-muted uppercase">
+            CREDIT LEDGER
+          </p>
+          <h2 id="credit-history-title" class="mt-1 mb-0 font-display text-[19px] font-semibold text-primary">
+            消费与入账流水
+          </h2>
+        </div>
+        <span v-if="!loadingHistory" class="rounded-full border border-border bg-elevated px-3 py-1 font-mono text-[12px] text-secondary tabular-nums">
+          共 {{ totalTransactions }} 笔
+        </span>
+      </div>
+
+      <!-- Loading Skeleton -->
+      <div v-if="loadingHistory" class="grid gap-2.5 py-2" aria-label="正在加载账务流水">
+        <div v-for="n in 5" :key="n" class="atelier-shimmer h-11 w-full rounded-sm" />
+      </div>
+
+      <!-- Empty State -->
+      <div v-else-if="transactions.length === 0" class="py-12 text-center text-[13.5px] text-muted">
+        暂无账务流水记录
+      </div>
+
+      <!-- Semantic Responsive Table (Modern Web Guidance) -->
+      <div v-else class="ledger-container">
+        <div
+          tabindex="0"
+          role="region"
+          aria-labelledby="credit-history-title"
+          class="ledger-table-wrapper"
+        >
+          <table class="ledger-table">
+          <thead>
+            <tr>
+              <th scope="col">时间</th>
+              <th scope="col">类型</th>
+              <th scope="col">模型 / 账务</th>
+              <th scope="col" class="text-right">变动</th>
+              <th scope="col" class="text-right">结余</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="txn in transactions" :key="txn.id">
+              <th scope="row" class="ledger-time">{{ formatTime(txn.created_at) }}</th>
+              <td class="ledger-type">
+                <strong class="font-semibold text-primary">{{ transactionTypeLabel(txn.transaction_type) }}</strong>
+              </td>
+              <td class="ledger-model">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-secondary">{{ txn.model_label || '—' }}</span>
+                  <small
+                    v-if="txn.billing_status"
+                    class="rounded-full border px-2 py-0.5 font-mono text-[10.5px] font-semibold"
+                    :class="txn.billing_status === 'settled' || txn.billing_status === 'refunded'
+                      ? 'border-success/30 bg-success-soft text-success'
+                      : 'border-border bg-elevated text-muted'"
+                  >
+                    {{ billingStatusLabel(txn.billing_status) }}
+                  </small>
+                </div>
+              </td>
+              <td
+                class="ledger-amount font-mono font-semibold tabular-nums"
+                :class="txn.amount > 0 ? 'text-success' : 'text-error'"
+              >
+                {{ txn.amount > 0 ? '+' : '' }}{{ txn.amount }} 丝
+              </td>
+              <td class="ledger-balance font-mono text-secondary tabular-nums">
+                {{ txn.balance_after }} 丝
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+
+      <!-- Pagination -->
+      <nav
+        v-if="totalTransactions > 20"
+        class="mt-5 flex items-center justify-center gap-3 text-[13px] text-secondary"
+        aria-label="流水记录分页"
+      >
         <button
-          class="ghost-button"
+          type="button"
+          class="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3.5 font-medium transition-colors hover:border-border-strong hover:bg-hover hover:text-primary disabled:cursor-not-allowed disabled:opacity-45"
           :disabled="currentPage <= 1"
           @click="loadHistory(currentPage - 1)"
-        >上一页</button>
-        <span>{{ currentPage }} / {{ Math.ceil(totalTransactions / 20) }}</span>
+        >
+          <ChevronLeft :size="14" aria-hidden="true" />
+          上一页
+        </button>
+        <span class="min-w-[60px] text-center font-mono text-[12.5px] tabular-nums">
+          {{ currentPage }} / {{ totalPages }}
+        </span>
         <button
-          class="ghost-button"
-          :disabled="currentPage >= Math.ceil(totalTransactions / 20)"
+          type="button"
+          class="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3.5 font-medium transition-colors hover:border-border-strong hover:bg-hover hover:text-primary disabled:cursor-not-allowed disabled:opacity-45"
+          :disabled="currentPage >= totalPages"
           @click="loadHistory(currentPage + 1)"
-        >下一页</button>
-      </div>
+        >
+          下一页
+          <ChevronRight :size="14" aria-hidden="true" />
+        </button>
+      </nav>
     </section>
-  </div>
+  </section>
 </template>
 
 <style scoped>
-.profile-heading { margin-bottom: 28px; }
-.profile-heading .profile-title { margin: 0 0 8px; }
-.profile-heading > p { margin: 0; }
-.profile-heading > p, .redeem-hint { color: var(--text-muted); font-size: 13px; line-height: 1.6; }
-.wallet-label { display: flex; align-items: center; gap: 8px; }
-.credits-card .wallet-label { margin: 0 0 20px; }
-.credits-card .credits-value { margin: 0 0 12px; }
-.credits-card .credits-hint { margin: 0; }
-.credits-unit { margin-left: 10px; color: var(--text-muted); font: 400 14px var(--font-body); }
-.wallet-recharge { align-self: flex-start; gap: 8px; margin-top: 20px; }
-.redeem-card { display: flex; flex-direction: column; justify-content: center; }
-.redeem-hint { margin-bottom: 20px; }
-.redeem-row { align-items: stretch; }
-.redeem-input { min-width: 0; }
-.redeem-row .primary-button { min-width: 88px; min-height: 44px; }
-.group-policy-card { grid-column: 1 / -1; }
-.group-policy-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
-.group-policy-heading .card-label { margin: 0; }
-.group-policy-badge { padding: 4px 10px; border-radius: 6px; background: var(--accent-glow); color: var(--accent-strong); font-size: 12px; }
-.group-policy-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin: 0 0 20px; }
-.group-policy-grid > div + div { border-left: 1px solid var(--border); padding-left: 24px; }
-.group-policy-grid dt { color: var(--text-muted); font-size: 12px; margin-bottom: 8px; }
-.group-policy-grid dd { margin: 0; color: var(--text-primary); font: 500 24px var(--font-mono); }
-.group-policy-grid small { margin-left: 6px; color: var(--text-secondary); font: 400 12px var(--font-body); }
-@media (max-width: 640px) {
-  .group-policy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 16px; }
-  .group-policy-grid > div + div { border: 0; padding-left: 0; }
+.atelier-field {
+  display: block;
+  width: 100%;
+  height: 42px;
+  min-width: 0;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 14px;
+  outline: none;
+  transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
+.atelier-field::placeholder {
+  color: var(--text-muted);
+}
+.atelier-field:focus {
+  border-color: var(--border-accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.atelier-field:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.profile-cta {
+  background: var(--cta-bg);
+  color: var(--cta-text);
+  box-shadow: var(--cta-shadow);
+}
+.profile-cta:hover:not(:disabled) {
+  background: var(--cta-bg-hover);
+}
+
+/* Responsive Container-Query Ledger Table (Modern Web Guidance) */
+.ledger-container {
+  container-type: inline-size;
+}
+.ledger-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(560px, 75dvh);
+  border-radius: var(--radius-md);
+}
+.ledger-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  --label-type: "类型";
+  --label-model: "模型 / 账务";
+  --label-amount: "变动";
+  --label-balance: "结余";
+}
+.ledger-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--bg-surface);
+}
+.ledger-table thead th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: left;
+  white-space: nowrap;
+}
+.ledger-table thead th.text-right {
+  text-align: right;
+}
+.ledger-table tbody th,
+.ledger-table tbody td {
+  padding: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  font-weight: 400;
+  vertical-align: middle;
+}
+.ledger-table tbody th.ledger-time {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.ledger-table tbody td.ledger-amount,
+.ledger-table tbody td.ledger-balance {
+  text-align: right;
+  white-space: nowrap;
+}
+.ledger-table tbody tr:hover {
+  background: var(--bg-elevated);
+}
+
+@container (width < 600px) {
+  .ledger-table-wrapper {
+    max-block-size: none;
+    overflow: visible;
+  }
+  .ledger-table,
+  .ledger-table tbody,
+  .ledger-table tr,
+  .ledger-table th,
+  .ledger-table td {
+    display: block;
+  }
+  .ledger-table thead {
+    display: none;
+  }
+  .ledger-table tbody {
+    display: grid;
+    gap: 10px;
+  }
+  .ledger-table tbody tr {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
+    overflow: hidden;
+  }
+  .ledger-table tbody th.ledger-time {
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-surface);
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .ledger-table tbody td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    text-align: right;
+  }
+  .ledger-table tbody td:last-child {
+    border-bottom: 0;
+  }
+  .ledger-table tbody td::before {
+    font-family: var(--font-body);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+  .ledger-table tbody td.ledger-type::before { content: var(--label-type); }
+  .ledger-table tbody td.ledger-model::before { content: var(--label-model); }
+  .ledger-table tbody td.ledger-amount::before { content: var(--label-amount); }
+  .ledger-table tbody td.ledger-balance::before { content: var(--label-balance); }
+}
+
+.atelier-shimmer {
+  background: linear-gradient(
+    110deg,
+    var(--bg-elevated) 20%,
+    var(--bg-hover) 50%,
+    var(--bg-elevated) 80%
+  );
+  background-size: 220% 100%;
+  animation: atelier-shimmer 1.7s linear infinite;
+}
+@keyframes atelier-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atelier-shimmer { animation: none; }
 }
 </style>

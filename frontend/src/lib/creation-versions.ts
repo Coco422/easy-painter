@@ -43,7 +43,7 @@ export function parseCreationHistory(raw: string | null): CreationHistory {
 }
 
 export function creationVersionRows<T extends { job_id: string; created_at: string }>(jobs: T[], parents: CreationHistory['parents'], membership: Record<string, string> = {}) {
-  const ordered = [...jobs].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.job_id.localeCompare(b.job_id))
+  const ordered = jobs.toSorted((a, b) => a.created_at.localeCompare(b.created_at) || a.job_id.localeCompare(b.job_id))
   function rootOf(id: string) {
     const seen = new Set([id])
     while (parents[id] && !seen.has(parents[id]!)) {

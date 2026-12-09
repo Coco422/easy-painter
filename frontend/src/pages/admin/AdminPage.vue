@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, reactive, ref, type Component } from 'vue'
 import {
-  darkTheme,
   NButton,
   NCard,
-  NConfigProvider,
   NDialogProvider,
   NForm,
   NFormItem,
@@ -12,12 +10,10 @@ import {
   NMessageProvider,
   type FormInst,
   type FormRules,
-  type GlobalThemeOverrides,
 } from 'naive-ui'
 import { Cpu, GalleryVerticalEnd, Gauge, Group, ListTodo, LogOut, Megaphone, Menu, Server, Users, Wallet } from 'lucide-vue-next'
 
 import { adminLogout, adminVerify, authState } from '@/lib/auth'
-import { themeState } from '@/lib/theme'
 
 type SectionKey = 'overview' | 'providers' | 'models' | 'users' | 'groups' | 'jobs' | 'billing' | 'recharge' | 'inspirations' | 'announcements'
 
@@ -61,47 +57,6 @@ const authRules: FormRules = {
 const verifying = ref(false)
 const verifyError = ref('')
 
-const themeOverrides = computed<GlobalThemeOverrides>(() => {
-  const dark = themeState.current === 'dark'
-  return {
-    Button: {
-      colorPrimary: dark ? '#d4a853' : '#916b20',
-      colorHoverPrimary: dark ? '#e0b866' : '#7a591b',
-      colorPressedPrimary: dark ? '#c49536' : '#654916',
-      colorFocusPrimary: dark ? '#e0b866' : '#7a591b',
-      textColorPrimary: dark ? '#201a10' : '#ffffff',
-      textColorHoverPrimary: dark ? '#201a10' : '#ffffff',
-      textColorPressedPrimary: dark ? '#201a10' : '#ffffff',
-      textColorFocusPrimary: dark ? '#201a10' : '#ffffff',
-    },
-    common: {
-      primaryColor: dark ? '#d4a853' : '#c49536',
-      primaryColorHover: dark ? '#e0b866' : '#a87d28',
-      primaryColorPressed: dark ? '#c49536' : '#916b20',
-      primaryColorSuppl: dark ? '#d4a853' : '#c49536',
-      bodyColor: dark ? '#0c0c0e' : '#f8f5ee',
-      cardColor: dark ? '#161618' : '#ffffff',
-      modalColor: dark ? '#161618' : '#ffffff',
-      popoverColor: dark ? '#161618' : '#ffffff',
-      tableColor: dark ? '#161618' : '#ffffff',
-      inputColor: dark ? '#1a1a1e' : '#faf8f3',
-      borderColor: dark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.08)',
-      dividerColor: dark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.08)',
-      textColorBase: dark ? '#f0ece4' : '#2c2518',
-      textColor1: dark ? '#f0ece4' : '#2c2518',
-      textColor2: dark ? '#a09888' : '#6b5d4a',
-      textColor3: dark ? '#6b6358' : '#9c8e7a',
-      borderRadius: '6px',
-      borderRadiusSmall: '4px',
-      fontFamily: 'var(--font-body)',
-      fontFamilyMono: 'var(--font-mono)',
-      boxShadow1: dark ? '0 2px 8px rgba(0, 0, 0, 0.3)' : '0 2px 8px rgba(80, 60, 30, 0.06)',
-      boxShadow2: dark ? '0 8px 32px rgba(0, 0, 0, 0.4)' : '0 8px 32px rgba(80, 60, 30, 0.1)',
-      cubicBezierEaseInOut: 'cubic-bezier(0.25, 0.46, 0.45, 0.94)',
-    },
-  }
-})
-
 async function handleVerify() {
   verifyError.value = ''
   try {
@@ -139,13 +94,9 @@ function handleAuthExpired() {
 </script>
 
 <template>
-  <NConfigProvider
-    :theme="themeState.current === 'dark' ? darkTheme : null"
-    :theme-overrides="themeOverrides"
-  >
-    <NMessageProvider>
-      <NDialogProvider>
-        <div class="admin-page">
+  <NMessageProvider>
+    <NDialogProvider>
+      <div class="admin-page">
           <div v-if="!authenticated" class="admin-auth-wrap">
             <NCard class="admin-auth-card" title="管理后台" size="large" :bordered="true">
               <NForm ref="authFormRef" :model="authForm" :rules="authRules" @submit.prevent="handleVerify">
@@ -213,5 +164,4 @@ function handleAuthExpired() {
         </div>
       </NDialogProvider>
     </NMessageProvider>
-  </NConfigProvider>
 </template>

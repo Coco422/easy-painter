@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { BadgeCheck, Heart, Layers3 } from 'lucide-vue-next'
+import { useRouter } from 'vue-router'
+import { BadgeCheck, Check, Copy, Heart, Layers3, Sparkles } from 'lucide-vue-next'
 
 import ProtectedImage from '@/components/ProtectedImage.vue'
-import MediaExpiry from '@/components/MediaExpiry.vue'
+import { toast } from '@/composables/useToast'
 import type { InspirationItem } from '@/lib/types'
 
 const props = defineProps<{
@@ -15,19 +16,26 @@ const emit = defineEmits<{
   select: [item: InspirationItem]
 }>()
 
+const router = useRouter()
 const columnCount = ref(4)
+const copiedId = ref<string | null>(null)
+let copyTimer: number | undefined
+
+const skeletonHeights = ['aspect-[4/5]', 'aspect-[4/3]', 'aspect-square', 'aspect-[3/4]', 'aspect-[16/10]', 'aspect-[4/5]', 'aspect-[4/3]', 'aspect-square']
 
 function updateColumnCount() {
   const w = window.innerWidth
-  columnCount.value = w >= 1200 ? 4 : w >= 768 ? 3 : 2
+  columnCount.value = w >= 1280 ? 4 : w >= 860 ? 3 : 2
 }
 
 onMounted(() => {
   updateColumnCount()
   window.addEventListener('resize', updateColumnCount)
 })
+
 onBeforeUnmount(() => {
   window.removeEventListener('resize', updateColumnCount)
+  window.clearTimeout(copyTimer)
 })
 
 const columns = computed(() => {
@@ -35,236 +43,205 @@ const columns = computed(() => {
   props.items.forEach((item, i) => cols[i % columnCount.value].push(item))
   return cols
 })
+
+const skeletonColumns = computed(() => {
+  const cols: string[][] = Array.from({ length: columnCount.value }, () => [])
+  skeletonHeights.forEach((cls, i) => cols[i % columnCount.value].push(cls))
+  return cols
+})
+
+function quickRemix(item: InspirationItem) {
+  if (!item.prompt) {
+    emit('select', item)
+    return
+  }
+  void router.push({ path: '/create', query: { prompt: item.prompt } })
+}
+
+async function quickCopy(item: InspirationItem) {
+  if (!item.prompt) return
+  try {
+    await navigator.clipboard.writeText(item.prompt)
+    copiedId.value = item.id
+    toast.success('提示词已复制到剪贴板')
+    window.clearTimeout(copyTimer)
+    copyTimer = window.setTimeout(() => { copiedId.value = null }, 1600)
+  } catch {
+    toast.warning('无法自动复制，请打开详情手动复制')
+  }
+}
 </script>
 
 <template>
-  <section class="inspiration-section">
-    <div class="inspiration-grid">
-      <div v-for="(col, colIdx) in columns" :key="colIdx" class="inspiration-column">
-        <div v-for="item in col" :key="item.id" class="inspiration-card-wrap">
-          <button
-            class="inspiration-card"
-            type="button"
-            @click="emit('select', item)"
-          >
-            <span class="inspiration-card-media">
-              <ProtectedImage :src="item.thumbnail_url" :alt="item.title" />
-              <span v-if="item.source === 'community-curated'" class="inspiration-source-tag source-gallery">
-                <BadgeCheck :size="13" :stroke-width="1.9" aria-hidden="true" />
-                社区精选
-              </span>
-              <span v-else class="inspiration-source-tag source-external">
-                <Layers3 :size="13" :stroke-width="1.9" aria-hidden="true" />
-                灵感收录
-              </span>
-            </span>
-            <span class="inspiration-card-info">
-              <span v-if="item.categories && item.categories.length > 0" class="inspiration-card-tags">
-                <span v-for="cat in item.categories.slice(0, 3)" :key="cat" class="inspiration-card-tag">{{ cat }}</span>
-              </span>
-              <span class="inspiration-card-title">{{ item.title }}</span>
-              <span class="inspiration-card-meta">
-                <span v-if="item.author_name" class="inspiration-card-author">{{ item.author_name }}</span>
-                <span v-if="item.like_count > 0" class="inspiration-card-likes" :aria-label="`${item.like_count} 次喜欢`">
-                  <Heart :size="12" :stroke-width="1.8" aria-hidden="true" />
-                  {{ item.like_count }}
-                </span>
-                <MediaExpiry state="available" permanent />
-              </span>
-            </span>
-          </button>
+  <section class="w-full" :aria-busy="loading">
+    <!-- Initial Skeleton Masonry -->
+    <div v-if="loading && items.length === 0" class="flex items-start gap-4 sm:gap-5" aria-label="正在加载社区灵感">
+      <div
+        v-for="(col, colIdx) in skeletonColumns"
+        :key="`skel-col-${colIdx}`"
+        class="flex min-w-0 flex-1 flex-col gap-4 sm:gap-5"
+      >
+        <div
+          v-for="(aspect, idx) in col"
+          :key="`skel-${colIdx}-${idx}`"
+          class="overflow-hidden rounded-md border border-border bg-surface shadow-sm"
+        >
+          <div class="atelier-shimmer w-full" :class="aspect" />
+          <div class="grid gap-2 p-3.5">
+            <div class="atelier-shimmer h-4 w-3/4 rounded-sm" />
+            <div class="flex items-center justify-between gap-2">
+              <div class="atelier-shimmer h-3 w-1/3 rounded-sm" />
+              <div class="atelier-shimmer h-3 w-10 rounded-sm" />
+            </div>
+          </div>
         </div>
       </div>
     </div>
-    <div v-if="loading" class="inspiration-loading">加载中...</div>
-    <div v-if="!loading && items.length === 0" class="inspiration-empty">暂无灵感内容</div>
+
+    <!-- Masonry Columns -->
+    <div v-else-if="items.length > 0" class="flex items-start gap-4 sm:gap-5">
+      <div
+        v-for="(col, colIdx) in columns"
+        :key="colIdx"
+        class="flex min-w-0 flex-1 flex-col gap-4 sm:gap-5"
+      >
+        <article
+          v-for="(item, itemIdx) in col"
+          :key="item.id"
+          class="atelier-card group relative overflow-hidden rounded-md border border-border bg-surface shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-border-accent hover:shadow-md focus-within:border-border-accent focus-within:shadow-md"
+        >
+          <!-- Image Surface -->
+          <div
+            class="relative cursor-pointer overflow-hidden bg-elevated"
+            role="button"
+            tabindex="0"
+            :aria-label="`查看作品详情：${item.title}`"
+            @click="emit('select', item)"
+            @keydown.enter.self.prevent="emit('select', item)"
+            @keydown.space.self.prevent="emit('select', item)"
+          >
+            <div class="atelier-card-media">
+              <ProtectedImage :src="item.thumbnail_url" :alt="item.title" :eager="itemIdx === 0 && colIdx < 2" />
+            </div>
+
+            <!-- Glassmorphic Source Pill -->
+            <span
+              class="pointer-events-none absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium backdrop-blur-md"
+              :class="item.source === 'community-curated'
+                ? 'border-amber-200/30 bg-[#1a1610]/72 text-[#f6e6c4]'
+                : 'border-white/18 bg-[#121214]/68 text-white/90'"
+            >
+              <BadgeCheck v-if="item.source === 'community-curated'" :size="12" aria-hidden="true" />
+              <Layers3 v-else :size="12" aria-hidden="true" />
+              {{ item.source === 'community-curated' ? '社区作品' : '灵感收录' }}
+            </span>
+
+            <!-- Hover Scrim & Quick Actions -->
+            <div
+              class="pointer-events-none absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-[#0d0b08]/85 via-[#0d0b08]/20 to-transparent p-3 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100"
+            >
+              <div class="pointer-events-auto flex items-center justify-between gap-2">
+                <button
+                  v-if="item.prompt"
+                  type="button"
+                  class="atelier-quick-cta inline-flex h-[30px] items-center gap-1 rounded-full px-3 text-[12px] font-semibold transition-transform active:scale-95"
+                  @click.stop="quickRemix(item)"
+                >
+                  <Sparkles :size="12" aria-hidden="true" />
+                  同款创作
+                </button>
+                <span v-else class="text-[11.5px] font-medium text-white/80">查看详情</span>
+
+                <button
+                  v-if="item.prompt"
+                  type="button"
+                  class="grid h-[30px] w-[30px] place-items-center rounded-full border border-white/25 bg-[#12100d]/65 text-white backdrop-blur-md transition-colors hover:bg-white/20"
+                  :title="copiedId === item.id ? '已复制提示词' : '复制提示词'"
+                  :aria-label="copiedId === item.id ? '已复制提示词' : '复制提示词'"
+                  @click.stop="quickCopy(item)"
+                >
+                  <Check v-if="copiedId === item.id" :size="13" aria-hidden="true" />
+                  <Copy v-else :size="13" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Editorial Footer (Modern Warm Atelier) -->
+          <div
+            class="grid cursor-pointer gap-1.5 border-t border-border-subtle px-3.5 py-3"
+            @click="emit('select', item)"
+          >
+            <h2 class="m-0 truncate font-display text-[14.5px] font-semibold leading-snug text-primary">
+              {{ item.title }}
+            </h2>
+            <div class="flex min-w-0 items-center justify-between gap-2 text-[11.5px] text-muted">
+              <div class="flex min-w-0 items-center gap-1.5">
+                <span v-if="item.author_name" class="truncate">{{ item.author_name }}</span>
+                <span
+                  v-else-if="item.categories?.length"
+                  class="truncate rounded-full border border-border-accent/60 bg-accent-glow px-2 py-0.5 text-[10.5px] font-medium text-accent-strong"
+                >
+                  {{ item.categories[0] }}
+                </span>
+                <span v-else class="truncate">永久收录</span>
+              </div>
+              <span
+                v-if="item.like_count > 0"
+                class="inline-flex shrink-0 items-center gap-1 font-mono tabular-nums"
+                :aria-label="`${item.like_count} 次喜欢`"
+              >
+                <Heart :size="11.5" aria-hidden="true" />
+                {{ item.like_count }}
+              </span>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.inspiration-section {
+.atelier-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+.atelier-card-media :deep(.protected-image) {
+  min-height: 150px;
+}
+.atelier-card-media :deep(img) {
   width: 100%;
-}
-
-.inspiration-grid {
-  display: flex;
-  gap: 24px;
-  align-items: flex-start;
-}
-
-.inspiration-column {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  min-width: 0;
-}
-
-.inspiration-card-wrap {
-  position: relative;
-}
-
-.inspiration-card {
-  display: block;
-  width: 100%;
-  border: 1px solid var(--border);
-  padding: 0;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  cursor: pointer;
-  border-radius: var(--radius-md, 10px);
-  overflow: hidden;
-  position: relative;
-  text-align: left;
-  box-shadow: var(--shadow-sm);
-  transition: transform 200ms ease, box-shadow 200ms ease, border-color 200ms ease;
-}
-
-.inspiration-card:hover,
-.inspiration-card:focus-visible {
-  transform: translateY(-4px);
-  border-color: var(--border-accent);
-  box-shadow: var(--shadow-md);
-}
-
-.inspiration-card:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-
-.inspiration-card-media {
-  position: relative;
-  display: block;
-  overflow: hidden;
-  background: var(--bg-elevated);
-}
-
-.inspiration-card :deep(img) {
-  width: 100%;
-  display: block;
+  height: auto;
   object-fit: cover;
-  transition: transform 300ms ease;
+  transition: transform 380ms var(--ease-out);
 }
-
-.inspiration-card:hover :deep(img),
-.inspiration-card:focus-visible :deep(img) {
-  transform: scale(1.025);
+.atelier-card:hover .atelier-card-media :deep(img),
+.atelier-card:focus-within .atelier-card-media :deep(img) {
+  transform: scale(1.035);
 }
-
-.inspiration-source-tag {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 26px;
-  padding: 4px 8px 4px 7px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 650;
-  line-height: 1;
-  letter-spacing: 0.02em;
-  color: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
-  backdrop-filter: blur(10px) saturate(0.8);
+.atelier-quick-cta {
+  background: var(--cta-bg);
+  color: var(--cta-text);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
-
-.source-gallery {
-  border-color: rgba(205, 220, 180, 0.32);
-  background: rgba(35, 43, 35, 0.86);
-  color: #eef4e6;
+.atelier-shimmer {
+  background: linear-gradient(
+    110deg,
+    var(--bg-elevated) 20%,
+    var(--bg-hover) 50%,
+    var(--bg-elevated) 80%
+  );
+  background-size: 220% 100%;
+  animation: atelier-shimmer 1.7s linear infinite;
 }
-
-.source-external {
-  background: rgba(35, 36, 34, 0.8);
-  color: rgba(255, 255, 255, 0.82);
+@keyframes atelier-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
 }
-
-.inspiration-card-info {
-  display: grid;
-  gap: 10px;
-  padding: 13px 14px 14px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.inspiration-card-title {
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.55;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-
-.inspiration-card-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.inspiration-card-tag {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 2px 7px;
-  border: 1px solid var(--border-accent);
-  border-radius: var(--radius-sm);
-  background: var(--accent-glow);
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--accent-strong);
-}
-
-.inspiration-card-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.inspiration-card-author {
-  overflow: hidden;
-  min-width: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.inspiration-card-likes {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.inspiration-card-meta :deep(.media-expiry) {
-  margin-left: auto;
-  flex-shrink: 0;
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.inspiration-loading,
-.inspiration-empty {
-  text-align: center;
-  padding: 32px 0;
-  color: var(--text-secondary);
-  font-size: 14px;
-}
-
-@media (max-width: 767px) {
-  .inspiration-grid,
-  .inspiration-column { gap: 16px; }
-  .inspiration-card-info { padding: 11px 12px 12px; }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .inspiration-card,
-  .inspiration-card :deep(img) { transition: none; }
+  .atelier-card,
+  .atelier-card-media :deep(img) { transition: none; }
+  .atelier-shimmer { animation: none; }
 }
 </style>

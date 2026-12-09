@@ -1,0 +1,165 @@
+@import "tailwindcss";
+
+/* Bind Tailwind dark: variant to [data-theme="dark"] */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ============================================================
+   Modern Warm Atelier — Design Tokens (Light & Dark)
+   ============================================================ */
+:root {
+  color-scheme: light;
+
+  /* Typography — Editorial Serif Display + Crisp Modern Sans UI */
+  --font-display: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", Georgia, serif;
+  --font-body: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Radii */
+  --radius-sm: 9px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
+
+  /* Light theme — Alabaster Fine Paper & Burnished Gold */
+  --bg-canvas: #f8f5ee;
+  --bg-deep: #f8f5ee;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f2ede3;
+  --bg-secondary: #f2ede3;
+  --bg-hover: #eae3d6;
+  --bg-input: #faf8f3;
+  --bg-glass: rgba(248, 245, 238, 0.84);
+  --bg-stage: #efeae0;
+  --stage-dot: rgba(120, 92, 46, 0.11);
+
+  --border: rgba(44, 35, 22, 0.09);
+  --border-subtle: rgba(44, 35, 22, 0.05);
+  --border-strong: rgba(44, 35, 22, 0.18);
+  --border-accent: rgba(184, 131, 35, 0.36);
+
+  --text-primary: #221c13;
+  --text-secondary: #685c4b;
+  --text-muted: #948673;
+  --text-tertiary: #8c7e6b;
+  --text-inverse: #ffffff;
+
+  --accent: #b88323;
+  --accent-strong: #936615;
+  --accent-soft: rgba(184, 131, 35, 0.12);
+  --accent-glow: rgba(184, 131, 35, 0.06);
+
+  --cta-bg: linear-gradient(180deg, #c99432 0%, #ad791d 100%);
+  --cta-bg-hover: linear-gradient(180deg, #bd8828 0%, #9b6b17 100%);
+  --cta-text: #ffffff;
+  --cta-shadow: 0 6px 20px rgba(173, 121, 29, 0.22), inset 0 1px 0 rgba(255, 248, 228, 0.24);
+
+  --error: #c24141;
+  --error-soft: rgba(194, 65, 65, 0.1);
+  --success: #2f855a;
+  --success-soft: rgba(47, 133, 90, 0.1);
+
+  --shadow-sm: 0 2px 8px rgba(72, 54, 24, 0.055);
+  --shadow-md: 0 12px 32px rgba(72, 54, 24, 0.1);
+  --shadow-lg: 0 28px 72px rgba(72, 54, 24, 0.16);
+  --shadow-accent: 0 6px 20px rgba(173, 121, 29, 0.2);
+
+  --ambient-bg:
+    radial-gradient(ellipse 75% 45% at 50% -18%, rgba(196, 149, 54, 0.085), transparent 70%),
+    radial-gradient(ellipse 50% 35% at 85% 100%, rgba(184, 131, 35, 0.04), transparent 72%);
+}
+
+/* Dark theme — Warm Obsidian Atelier & Luminous Gold */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-canvas: #0f0d0b;
+  --bg-deep: #0f0d0b;
+  --bg-surface: #171512;
+  --bg-elevated: #211e1a;
+  --bg-secondary: #211e1a;
+  --bg-hover: #2b2722;
+  --bg-input: #141210;
+  --bg-glass: rgba(15, 13, 11, 0.8);
+  --bg-stage: #0b0908;
+  --stage-dot: rgba(224, 186, 108, 0.08);
+
+  --border: rgba(240, 226, 200, 0.09);
+  --border-subtle: rgba(240, 226, 200, 0.045);
+  --border-strong: rgba(240, 226, 200, 0.18);
+  --border-accent: rgba(221, 176, 91, 0.38);
+
+  --text-primary: #f5f0e6;
+  --text-secondary: #b0a695;
+  --text-muted: #7a7062;
+  --text-tertiary: #8c8172;
+  --text-inverse: #1b1409;
+
+  --accent: #ddb05b;
+  --accent-strong: #ecc67b;
+  --accent-soft: rgba(221, 176, 91, 0.14);
+  --accent-glow: rgba(221, 176, 91, 0.06);
+
+  --cta-bg: linear-gradient(180deg, #e5be6e 0%, #c8973f 100%);
+  --cta-bg-hover: linear-gradient(180deg, #ecc97f 0%, #d4a34a 100%);
+  --cta-text: #1b1409;
+  --cta-shadow: 0 6px 20px rgba(208, 158, 66, 0.24), inset 0 1px 0 rgba(255, 250, 235, 0.34);
+
+  --error: #e26d6d;
+  --error-soft: rgba(226, 109, 109, 0.13);
+  --success: #52c08a;
+  --success-soft: rgba(82, 192, 138, 0.12);
+
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.38);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 32px 84px rgba(0, 0, 0, 0.68);
+  --shadow-accent: 0 6px 22px rgba(208, 158, 66, 0.22);
+
+  --ambient-bg:
+    radial-gradient(ellipse 75% 45% at 50% -18%, rgba(221, 176, 91, 0.08), transparent 68%),
+    radial-gradient(ellipse 50% 35% at 15% 100%, rgba(221, 176, 91, 0.04), transparent 72%);
+}
+
+/* Tailwind CSS v4 semantic theme bindings */
+@theme inline {
+  --font-sans: var(--font-body);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-hover: var(--bg-hover);
+  --color-input: var(--bg-input);
+  --color-stage: var(--bg-stage);
+
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-border-accent: var(--border-accent);
+
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-inverse: var(--text-inverse);
+
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-glow: var(--accent-glow);
+  --color-error: var(--error);
+  --color-error-soft: var(--error-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+}

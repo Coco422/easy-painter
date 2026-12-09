@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
+  ArrowRight,
+  GripHorizontal,
   Image,
+  Layers,
   Sparkles,
   StickyNote,
-  Layers,
-  GripHorizontal,
-  ArrowRight,
 } from 'lucide-vue-next'
+
 import type { CanvasNode, CanvasRun } from '@/lib/canvas/model'
-import type { PublicModel } from '@/lib/types'
+import { canvasGenerationSizes, defaultGenerationSize, GENERATION_SIZE_OPTIONS } from '@/lib/generation-sizes'
 import { modelCreditCost } from '@/lib/model-pricing'
-import { canvasGenerationSizes, GENERATION_SIZE_OPTIONS, defaultGenerationSize } from '@/lib/generation-sizes'
+import type { PublicModel } from '@/lib/types'
+
 const props = defineProps<{
   node: CanvasNode
   selected: boolean
@@ -24,6 +26,7 @@ const props = defineProps<{
   connectionSource: boolean
   connectionTarget: boolean
 }>()
+
 const emit = defineEmits<{
   select: [event: PointerEvent]
   drag: [event: PointerEvent]
@@ -36,6 +39,7 @@ const emit = defineEmits<{
   connect: [event: PointerEvent | MouseEvent]
   connectTarget: []
 }>()
+
 const enabledModels = computed(() => props.models.filter((m) => m.enabled))
 const model = computed(() =>
   enabledModels.value.find((m) => m.id === props.node.model),
@@ -43,7 +47,9 @@ const model = computed(() =>
 const sizes = computed(() =>
   canvasGenerationSizes(model.value?.supported_sizes),
 )
-const sizeLabels = new Map<string, string>(GENERATION_SIZE_OPTIONS.map((option) => [option.value, option.label]))
+const sizeLabels = new Map<string, string>(
+  GENERATION_SIZE_OPTIONS.map((option) => [option.value, option.label]),
+)
 const status = computed(() =>
   props.run
     ? {
@@ -57,11 +63,20 @@ const status = computed(() =>
       }[props.run.status]
     : '',
 )
+
 function selectModel() {
   props.node.size = defaultGenerationSize(model.value?.supported_sizes)
   emit('edit')
 }
+
+function handlePromptKeydown(event: KeyboardEvent) {
+  if (!event.isComposing && !event.repeat && (event.metaKey || event.ctrlKey) && event.key === 'Enter' && !props.busy && model.value) {
+    event.preventDefault()
+    emit('generate')
+  }
+}
 </script>
+
 <template>
   <article
     class="canvas-node"
@@ -84,18 +99,20 @@ function selectModel() {
     @pointerdown.stop="emit('select', $event)"
   >
     <header @pointerdown.stop="emit('drag', $event)">
-      <component
-        :is="
-          node.type === 'image'
-            ? Image
-            : node.type === 'generation'
-              ? Sparkles
-              : node.type === 'group'
-                ? Layers
-                : StickyNote
-        "
-        :size="14"
-      />
+      <span class="node-icon-badge" aria-hidden="true">
+        <component
+          :is="
+            node.type === 'image'
+              ? Image
+              : node.type === 'generation'
+                ? Sparkles
+                : node.type === 'group'
+                  ? Layers
+                  : StickyNote
+          "
+          :size="13"
+        />
+      </span>
       <input
         v-model="node.title"
         aria-label="节点名称"
@@ -104,8 +121,9 @@ function selectModel() {
         @focus="emit('checkpoint')"
         @input="emit('edit')"
       />
-      <GripHorizontal :size="15" class="drag-grip" />
+      <GripHorizontal :size="15" class="drag-grip" aria-hidden="true" />
     </header>
+
     <template v-if="node.type === 'text'">
       <textarea
         v-model="node.text"
@@ -117,19 +135,20 @@ function selectModel() {
         @input="emit('edit')"
       />
     </template>
+
     <template v-else-if="node.type === 'image'">
       <div class="node-image" @pointerdown.stop="emit('drag', $event)">
         <img v-if="image" :src="image" :alt="node.title" draggable="false" />
         <div v-else class="node-placeholder">
-          <Image :size="28" /><span>{{ status || '素材未加载' }}</span
-          ><small v-if="run?.error || run?.mediaError">{{
-            run.error || run.mediaError
-          }}</small>
+          <Image :size="26" aria-hidden="true" />
+          <span>{{ status || '素材未加载' }}</span>
+          <small v-if="run?.error || run?.mediaError">{{ run.error || run.mediaError }}</small>
         </div>
       </div>
       <div v-if="selected" class="node-actions" @pointerdown.stop>
-        <button v-if="image" @click="emit('derive')">
-          继续创作 <ArrowRight :size="13" />
+        <button v-if="image" type="button" class="node-action-primary" @click="emit('derive')">
+          继续创作
+          <ArrowRight :size="13" aria-hidden="true" />
         </button>
         <button
           v-if="
@@ -137,19 +156,22 @@ function selectModel() {
             (['unknown', 'submitting', 'preparing'].includes(run.status) ||
               (run.status === 'succeeded' && !image))
           "
+          type="button"
           @click="emit('retry')"
         >
           {{ run.status === 'succeeded' ? '获取图片' : '确认任务' }}
         </button>
       </div>
     </template>
+
     <template v-else-if="node.type === 'generation'">
       <div class="node-generator" @pointerdown.stop>
-        <span class="input-summary">{{
-          inputCount
-            ? `${inputCount} 张参考图 · 按连线顺序`
-            : '文字生成 · 可连接参考图片'
-        }}</span>
+        <div class="input-summary-row">
+          <span class="input-summary">
+            {{ inputCount ? `${inputCount} 张参考图 · 按连线顺序` : '文字生成 · 可连入参考图' }}
+          </span>
+          <kbd class="shortcut-pill">⌘↵</kbd>
+        </div>
         <textarea
           v-model="node.prompt"
           aria-label="生成提示词"
@@ -157,6 +179,7 @@ function selectModel() {
           maxlength="20000"
           @focus="emit('checkpoint')"
           @input="emit('edit')"
+          @keydown="handlePromptKeydown"
         />
         <select
           v-model="node.model"
@@ -173,7 +196,9 @@ function selectModel() {
           <label class="generator-option generator-option--wide">
             <span>尺寸</span>
             <select v-model="node.size" aria-label="图片尺寸" @focus="emit('checkpoint')" @change="emit('edit')">
-              <option v-for="size in sizes" :key="size" :value="size">{{ sizeLabels.get(size) ?? size }} · {{ size === 'auto' ? '渠道决定' : size }}</option>
+              <option v-for="s in sizes" :key="s" :value="s">
+                {{ sizeLabels.get(s) ?? s }} · {{ s === 'auto' ? '渠道决定' : s }}
+              </option>
             </select>
           </label>
           <label class="generator-option">
@@ -186,19 +211,23 @@ function selectModel() {
           </label>
         </div>
         <button
+          type="button"
           class="canvas-primary"
           :disabled="busy || !model"
           @click="emit('generate')"
         >
-          <Sparkles :size="14" />{{ busy ? '正在提交…' : '生成图片'
-          }}<span v-if="model"
-            >{{ modelCreditCost(model, node.size ?? 'auto') * (node.count ?? 1) }} 丝</span
-          >
+          <Sparkles :size="14" aria-hidden="true" />
+          <strong>{{ busy ? '正在提交…' : '生成图片' }}</strong>
+          <span v-if="model" class="credit-pill">
+            {{ modelCreditCost(model, node.size ?? 'auto') * (node.count ?? 1) }} 丝
+          </span>
         </button>
       </div>
     </template>
+
     <button
       v-if="node.type !== 'generation'"
+      type="button"
       class="node-port"
       title="拖动或点击，连接到生成节点"
       aria-label="连接到生成节点"
@@ -207,6 +236,7 @@ function selectModel() {
     />
     <button
       v-else-if="connecting"
+      type="button"
       class="connection-drop-target"
       aria-label="连接到此生成节点"
       @pointerdown.stop
@@ -216,6 +246,7 @@ function selectModel() {
     </button>
     <button
       v-if="selected"
+      type="button"
       class="node-resize"
       title="调整节点大小"
       aria-label="调整节点大小"
@@ -223,11 +254,12 @@ function selectModel() {
     />
   </article>
 </template>
+
 <style scoped>
 .canvas-node {
   position: absolute;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   box-shadow: var(--shadow-sm);
   display: flex;
@@ -235,6 +267,7 @@ function selectModel() {
   color: var(--text-primary);
   pointer-events: auto;
   user-select: none;
+  transition: border-color 140ms, box-shadow 140ms;
 }
 .canvas-node.selected {
   border-color: var(--accent);
@@ -254,24 +287,40 @@ header {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border);
+  padding: 0 11px;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: color-mix(in srgb, var(--bg-elevated) 55%, var(--bg-surface));
   cursor: grab;
   color: var(--text-secondary);
+}
+.node-icon-badge {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  flex-shrink: 0;
 }
 header input {
   border: 0;
   background: transparent;
   min-width: 0;
   flex: 1;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  padding: 3px;
+  color: var(--text-primary);
+  font: 600 12.5px/1.2 var(--font-body);
+  padding: 3px 4px;
+  border-radius: 4px;
   outline: none;
+}
+header input:focus {
+  background: var(--bg-input);
 }
 .drag-grip {
   opacity: 0.4;
+  flex-shrink: 0;
 }
 textarea,
 select {
@@ -279,29 +328,32 @@ select {
   color: var(--text-primary);
   background: var(--bg-input);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 9px;
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
   outline: none;
   min-width: 0;
+  transition: border-color 140ms, box-shadow 140ms;
 }
 textarea:focus,
 select:focus {
-  border-color: var(--accent);
+  border-color: var(--border-accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .kind-text > textarea {
   flex: 1;
-  margin: 12px;
+  margin: 10px;
   resize: none;
   line-height: 1.7;
-  font-size: 14px;
+  font-size: 13.5px;
   background: transparent;
   border: 0;
+  box-shadow: none;
 }
 .node-image {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  border-radius: 0 0 14px 14px;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
   cursor: grab;
   background: var(--bg-elevated);
 }
@@ -318,9 +370,10 @@ select:focus {
   align-items: center;
   justify-content: center;
   padding: 18px;
-  gap: 10px;
+  gap: 8px;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 12.5px;
+  text-align: center;
 }
 .node-placeholder small {
   line-height: 1.6;
@@ -338,22 +391,50 @@ select:focus {
 .node-generator textarea {
   flex: 1;
   resize: none;
-  min-height: 55px;
+  min-height: 60px;
+  line-height: 1.6;
+}
+.input-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .input-summary {
   color: var(--text-muted);
   font-size: 11px;
 }
+.shortcut-pill {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font: 500 10px/1.3 var(--font-mono);
+}
 .generator-options {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(82px, .65fr);
+  grid-template-columns: minmax(0, 1.35fr) minmax(82px, 0.65fr);
   gap: 7px;
 }
-.generator-option { display: grid; min-width: 0; gap: 4px; color: var(--text-muted); font-size: 10.5px; }
-.generator-option select { width: 100%; min-height: 34px; padding: 7px 9px; cursor: pointer; }
-.node-generator select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.generator-option {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.generator-option select {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  cursor: pointer;
+}
 @media (max-width: 420px) {
-  .generator-options { grid-template-columns: minmax(0, 1fr); }
+  .generator-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .canvas-primary {
   display: flex;
@@ -361,40 +442,67 @@ select:focus {
   justify-content: center;
   gap: 7px;
   border: 0;
-  border-radius: 8px;
-  padding: 10px;
-  background: var(--accent);
-  color: var(--text-inverse);
+  border-radius: var(--radius-sm);
+  min-height: 38px;
+  padding: 0 12px;
+  background: var(--cta-bg);
+  color: var(--cta-text);
+  box-shadow: var(--cta-shadow);
   cursor: pointer;
+  transition: filter 150ms, transform 120ms;
 }
-.canvas-primary span {
+.canvas-primary:hover:not(:disabled) {
+  background: var(--cta-bg-hover);
+  filter: brightness(1.03);
+}
+.canvas-primary strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.credit-pill {
   margin-left: auto;
-  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.16);
+  font: 600 11px/1.2 var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .canvas-primary:disabled {
   opacity: 0.5;
-  cursor: default;
+  cursor: not-allowed;
 }
 .node-actions {
   position: absolute;
-  bottom: -41px;
+  bottom: -44px;
   left: 0;
   display: flex;
   gap: 6px;
 }
 .node-actions button {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
   background: var(--bg-surface);
-  padding: 7px 12px;
+  padding: 6px 12px;
   color: var(--text-primary);
-  font: inherit;
-  font-size: 12px;
+  box-shadow: var(--shadow-sm);
+  font: 500 12px/1.2 var(--font-body);
   white-space: nowrap;
   cursor: pointer;
+  transition: border-color 140ms, background 140ms;
+}
+.node-actions button:hover {
+  border-color: var(--border-accent);
+  background: var(--bg-hover);
+}
+.node-actions .node-action-primary {
+  border-color: transparent;
+  background: var(--cta-bg);
+  color: var(--cta-text);
+  font-weight: 600;
+  box-shadow: var(--cta-shadow);
 }
 .node-port {
   position: absolute;
@@ -443,8 +551,8 @@ select:focus {
 }
 .node-resize {
   position: absolute;
-  right: 1px;
-  bottom: 1px;
+  right: 2px;
+  bottom: 2px;
   width: 14px;
   height: 14px;
   border: 0;
@@ -459,10 +567,11 @@ select:focus {
 }
 .is-group {
   background: var(--accent-glow);
-  border: 1px dashed var(--accent);
+  border: 1px dashed var(--border-accent);
   box-shadow: none;
 }
 .is-group header {
   border-bottom: 0;
+  background: transparent;
 }
 </style>
