@@ -143,6 +143,6 @@ jobs:
           remote_bundle=$(ssh "${ssh_args[@]}" "$target" 'mktemp -d /tmp/easy-painter-cd.XXXXXXXX')
           [[ "$remote_bundle" =~ ^/tmp/easy-painter-cd\.[a-zA-Z0-9]+$ ]]
           trap 'ssh "${ssh_args[@]}" "$target" "rm -rf -- $remote_bundle"; rm -f ~/.ssh/deploy_key' EXIT
-          tar -czf - scripts/deploy-production.sh deploy/compose.yml | ssh "${ssh_args[@]}" "$target" "tar -xzf - -C $remote_bundle"
+          tar -czf - scripts/deploy-production.sh scripts/production-config.py deploy/compose.yml | ssh "${ssh_args[@]}" "$target" "tar -xzf - -C $remote_bundle"
           printf -v remote_command 'bash %q %q %q' "$remote_bundle/scripts/deploy-production.sh" "$RELEASE_TAG" "$DEPLOY_PATH"
           ssh "${ssh_args[@]}" "$target" "$remote_command"

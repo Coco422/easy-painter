@@ -18,7 +18,7 @@ cd frontend && node --experimental-strip-types --test tests/media-state.test.mjs
 - Backend uses `uv` (not pip/venv). Run tests from `backend/` with `uv run pytest`.
 - Backend tests use `monkeypatch`/fake objects and in-memory SQLite fixtures — no live Postgres/Redis/RustFS needed. PostgreSQL locking and Flyway migrations need separate isolated rehearsal.
 - Frontend checks: `npm run test` (Node regression tests), `npm run typecheck` (application + Vite config), and `npm run build` (strict typecheck + Vite build); no lint script.
-- Production backup and disaster recovery use `scripts/backup-production.sh`; read `docs/backup-and-disaster-recovery.md` before changing or running recovery commands.
+- Standalone database backups use `scripts/backup-production.sh`; read `docs/backup-and-disaster-recovery.md` before changing or running recovery commands. Shared-database production is subject to the restrictions below.
 
 ## Set up before running
 
@@ -35,6 +35,12 @@ cd frontend && node --experimental-strip-types --test tests/media-state.test.mjs
 - Never rsync a live `data/postgres` directory. Production backups use a transaction-consistent `pg_dump`; only RustFS uses rsync hard-link incrementals, and Redis is intentionally not restored.
 - Job creation atomically writes job + precharge + negative credit tx + outbox event in one DB transaction; charges settle only on successful image delivery, refund fully otherwise.
 - Frontend has **no state-management library** — auth is a plain Vue `reactive()` in `lib/auth.ts`. Admin and selected shared components use naive-ui; public UI styling enters through `frontend/src/style.css`, which imports semantic tokens, base rules and shell components from `frontend/src/styles/` (Tailwind CSS v4).
+
+## Production database
+
+- Production uses shared PostgreSQL 17. CD and off-host backup select `standalone` (default) or `external` from production `.env`; external mode requires Python 3.10+, the existing internal database network, and Compose support for `!reset` / JSON config. Never rerun old release scripts that lack this support.
+- Preserve server-owned `compose.shared-postgres.yml`, `compose.sh` and `database.sh`; production maintenance uses `./compose.sh` and the database helper. Never re-enable the old `postgres` service or skip backups to bypass the current failure gate; do not start or restore into the old PG16 migration copy.
+- `EASY_PAINTER_DATABASE_MODE=external` enables host-owned override/helper support. Install `scripts/backup-production.sh` and `scripts/production-config.py` together at the original off-host backup entry. Source attribution, preflight checks, backup limits and outstanding rollout criteria: [shared PostgreSQL](docs/shared-postgres.md).
 
 ## Object storage
 

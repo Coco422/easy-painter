@@ -2,15 +2,17 @@
 
 本文只说明 Easy Painter 当前备份包含什么、如何判断快照可用，以及拿到备份数据后如何恢复服务。机器地址、用户名、网络拓扑、SSH 跳板和密钥分发方式不属于仓库文档，统一由仓库外的私有运维配置管理。
 
+**适用边界：** 备份入口支持独立数据库和外部数据库，模式自动读取生产 `.env` 的 `EASY_PAINTER_DATABASE_MODE`，默认 `standalone`、共享库为 `external`。2026-12-10 交接报告生产已迁至共享 PostgreSQL 17；服务器约定见 [共享 PostgreSQL](shared-postgres.md)。同机每日数据库备份不包含 RustFS，不能替代异机完整快照。第 2 节的独立 PostgreSQL 恢复命令不适用于共享库；共享模式先读第 2.0 节，禁止向旧 PostgreSQL 16 恢复当前数据。
+
 ## 1. 当前备份情况
 
-仓库提供 [`scripts/backup-production.sh`](../scripts/backup-production.sh)，由独立备份环境主动拉取生产数据。脚本实现了以下策略：
+仓库提供 [`scripts/backup-production.sh`](../scripts/backup-production.sh)，由原独立备份环境主动拉取生产数据。安装或更新该入口时，须将同一版本的 `scripts/production-config.py` 放在脚本同目录，保留原 timer、SSH 与 `EASY_PAINTER_*` 私有参数。生产源主机须有 Python 3.10+；脚本只通过 SSH stdin 发送只读模式解析器，不执行 `.env`。外部模式先检查覆盖文件及可执行的两个 helper，以 `database.sh ready/dump/verify` 检测、导出和完整验证归档，以 `compose.sh` 检查存储；独立模式继续调用 Compose 内的 PostgreSQL。脚本实现了以下策略：
 
 | 数据 | 备份方式 | 恢复用途 |
 | --- | --- | --- |
 | PostgreSQL | 每次生成一份 custom-format `pg_dump` 全量逻辑快照 | 恢复账号、任务、账务、配置和业务状态 |
 | RustFS | rsync `--link-dest` 硬链接增量快照 | 恢复生成图片、参考图和对象元数据 |
-| `.env`、`compose.yml` | 每个快照独立保存，文件权限为 `600` | 还原服务配置和容器编排 |
+| `.env`、`compose.yml`；外部模式另存 `compose.shared-postgres.yml`、`compose.sh`、`database.sh` | 每个快照独立保存，文件权限为 `600` | 还原服务配置和容器编排 |
 | Redis | 不备份 | 恢复时使用空 Redis，避免重复执行旧队列任务 |
 
 支付配置以密文和历史版本保存在数据库；`PAYMENT_CONFIG_ENCRYPTION_KEY` 仅在私有 `.env`。恢复 V14 及之后的数据库时必须配套恢复原主密钥，否则无法读取商户密钥或确认旧订单。新建主密钥不能解密旧数据库；不要因解密失败删除配置历史。包含 `.env` 的备份本身仍是敏感材料，不能因为数据库已加密而放宽备份权限。
@@ -66,6 +68,8 @@ cat "$SNAPSHOT_DIR/manifest.txt"
 )
 ```
 
+外部模式还需确认 `manifest.txt` 包含 `database_mode=external`，并检查 `config/compose.shared-postgres.yml`、`config/compose.sh`、`config/database.sh` 全部存在。旧快照没有模式字段时，必须根据其配置和对应部署记录确认数据库版本，不默认套用独立库恢复。
+
 确认以下条件后才能把它作为恢复点：
 
 - `SNAPSHOT_DIR` 指向正式快照目录，而不是 `.partial-*`。
@@ -79,6 +83,14 @@ cat "$SNAPSHOT_DIR/manifest.txt"
 ## 2. 从快照恢复服务
 
 优先恢复到一台新服务器和空数据目录。不要直接覆盖仍在运行的旧生产环境；如需保留事故现场，应先隔离旧实例，避免新旧服务同时消费任务或对外提供流量。
+
+### 2.0 外部数据库恢复分支
+
+`database_mode=external` 的快照不能按 2.3 节启动项目 PostgreSQL 16。先按共享数据库基础设施手册准备隔离的 PostgreSQL 17、空的项目数据库/专属账号及本项目 internal 网络；不要对整个共享集群做覆盖或清理。使用 PostgreSQL 17 的 `pg_restore` 完整验证并仅向该空项目库恢复，连接参数和密码由私有运维配置提供，不写入命令日志或仓库。
+
+按 2.1–2.2 节恢复到新应用目录，同时恢复 `config/` 中的服务器覆盖文件和两个 helper；配置文件保持 `600`，经基础设施维护者核对新目标后，将 `compose.sh`、`database.sh` 恢复为 `700`。覆盖文件、helper 与 `.env` 的目标库、项目网络及权限须一致，不能让它们继续指向事故环境。保留原支付配置加密主密钥，使用空 Redis。
+
+数据库恢复完成后，以 `./database.sh ready` 和 `./compose.sh config --quiet` 验证准备状态，再用 `./compose.sh` 执行 2.4 节的存储初始化、Flyway 和应用启动，按 2.5 节验收。不要使用裸 `docker compose -f compose.yml`，也不要导入其他项目的数据或旧 Redis 队列。此分支尚需隔离 PostgreSQL 17 恢复演练，源码模拟测试不构成恢复验收。
 
 ### 2.1 准备恢复环境
 

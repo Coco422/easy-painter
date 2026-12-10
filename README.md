@@ -56,6 +56,8 @@ make deploy
 
 ## 发布
 
+共享 PostgreSQL 部署使用生产 `.env` 的 `EASY_PAINTER_DATABASE_MODE=external`，并保留服务器覆盖文件和 helper；发布前先读 [共享数据库维护边界](docs/shared-postgres.md)。旧 tag 的脚本不具备此支持，须发布包含适配的新正式版本。
+
 先更新 `CHANGELOG.md`，再同步并检查版本：
 
 ```bash

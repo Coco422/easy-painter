@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 #
 # Run this script on the designated backup environment.
+# Keep the matching production-config.py beside this script; the source host
+# needs Python 3.10+ to read its database mode without sourcing .env.
 #
 # Required source settings are supplied outside the repository:
 #   EASY_PAINTER_REMOTE_HOST=operator@source-host
@@ -29,18 +31,22 @@ readonly BACKUP_ROOT="${EASY_PAINTER_BACKUP_ROOT:-${HOME}/backups/easy-painter}"
 readonly KEEP_SNAPSHOTS="${EASY_PAINTER_KEEP_SNAPSHOTS:-30}"
 readonly MIN_FREE_KB="${EASY_PAINTER_MIN_FREE_KB:-2097152}"
 readonly STORAGE_ENGINE="${EASY_PAINTER_STORAGE_ENGINE:-rustfs}"
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
 readonly SNAPSHOT_ROOT="${BACKUP_ROOT}/snapshots"
 readonly LOCK_DIR="${BACKUP_ROOT}/.backup.lock"
 readonly SNAPSHOT_ID="$(date -u +%Y-%m-%dT%H%M%SZ)"
 
 STAGING_DIR=""
+lock_acquired=false
 
 log() {
   printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S%z')" "$*"
 }
 
 cleanup() {
-  rmdir "${LOCK_DIR}" >/dev/null 2>&1 || true
+  if [[ "${lock_acquired}" == true ]]; then
+    rmdir "${LOCK_DIR}" >/dev/null 2>&1 || true
+  fi
 }
 
 on_error() {
@@ -67,9 +73,14 @@ require_command() {
 for command_name in ssh rsync sha256sum find sort sed awk stat df du wc tr readlink; do
   require_command "${command_name}"
 done
+test -r "${SCRIPT_DIR}/production-config.py"
 
 if [[ -z "${REMOTE_HOST}" ]]; then
   log "ERROR: EASY_PAINTER_REMOTE_HOST is required."
+  exit 1
+fi
+if [[ "${REMOTE_HOST}" == -* || "${REMOTE_HOST}" == *[[:space:]]* ]]; then
+  log "ERROR: invalid remote host."
   exit 1
 fi
 
@@ -107,6 +118,7 @@ if ! mkdir "${LOCK_DIR}" 2>/dev/null; then
   log "Another backup is already running; skipping."
   exit 0
 fi
+lock_acquired=true
 
 # Only abandoned temporary directories use this prefix. Completed snapshots are
 # never touched here.
@@ -147,13 +159,31 @@ printf -v ssh_identity_escaped '%q' "${SSH_IDENTITY_FILE}"
 rsync_ssh="ssh -i ${ssh_identity_escaped} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
 
 log "Checking production services."
+# Send only our read-only parser, not production configuration, over stdin.
+# The production .env remains authoritative; never source it as shell code.
+database_mode=$("${ssh_args[@]}" "cd '${REMOTE_APP_DIR}' && python3 - database-mode .env" \
+  < "${SCRIPT_DIR}/production-config.py")
+case "${database_mode}" in
+  external)
+    "${ssh_args[@]}" "cd '${REMOTE_APP_DIR}' && test -r compose.yml && test -r compose.shared-postgres.yml && test -x compose.sh && test -x database.sh && ./database.sh ready >/dev/null"
+    remote_compose='./compose.sh'
+    remote_dump='./database.sh dump'
+    remote_verify='./database.sh verify'
+    ;;
+  standalone)
+    remote_compose='docker compose -f compose.yml'
+    "${ssh_args[@]}" \
+      "cd '${REMOTE_APP_DIR}' && test -r compose.yml && ${remote_compose} exec -T postgres sh -c 'exec pg_isready -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\"' >/dev/null"
+    remote_dump="${remote_compose} exec -T postgres sh -c 'exec pg_dump -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" --format=custom --compress=9 --no-owner --no-acl --serializable-deferrable'"
+    remote_verify="${remote_compose} exec -T postgres pg_restore --file=/dev/null --no-owner --no-acl"
+    ;;
+  *) log 'ERROR: invalid production database mode.'; exit 1 ;;
+esac
 "${ssh_args[@]}" \
-  "cd '${REMOTE_APP_DIR}' && test -r compose.yml && test -r .env && docker compose -f compose.yml exec -T postgres sh -c 'exec pg_isready -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\"' >/dev/null"
-"${ssh_args[@]}" \
-  "cd '${REMOTE_APP_DIR}' && docker compose -f compose.yml exec -T ${STORAGE_ENGINE} curl -fsS http://127.0.0.1:9000${storage_health_path} >/dev/null"
+  "cd '${REMOTE_APP_DIR}' && ${remote_compose} exec -T ${STORAGE_ENGINE} curl -fsS http://127.0.0.1:9000${storage_health_path} >/dev/null"
 
 log "Creating a transaction-consistent PostgreSQL dump."
-remote_dump_command="cd '${REMOTE_APP_DIR}' && exec docker compose -f compose.yml exec -T postgres sh -c 'exec pg_dump -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" --format=custom --compress=9 --no-owner --no-acl --serializable-deferrable'"
+remote_dump_command="cd '${REMOTE_APP_DIR}' && exec ${remote_dump}"
 "${ssh_args[@]}" "${remote_dump_command}" \
   > "${STAGING_DIR}/database/easy_painter.dump"
 test -s "${STAGING_DIR}/database/easy_painter.dump"
@@ -161,7 +191,7 @@ test -s "${STAGING_DIR}/database/easy_painter.dump"
 # pg_restore writes the archive to /dev/null. This forces it to read and decompress
 # the complete dump without changing any production database.
 log "Validating the complete PostgreSQL archive."
-remote_verify_command="cd '${REMOTE_APP_DIR}' && exec docker compose -f compose.yml exec -T postgres pg_restore --file=/dev/null --no-owner --no-acl"
+remote_verify_command="cd '${REMOTE_APP_DIR}' && exec ${remote_verify}"
 "${ssh_args[@]}" "${remote_verify_command}" \
   < "${STAGING_DIR}/database/easy_painter.dump"
 (
@@ -176,7 +206,15 @@ rsync -pt -e "${rsync_ssh}" \
 rsync -pt -e "${rsync_ssh}" \
   "${REMOTE_HOST}:${REMOTE_APP_DIR}/.env" \
   "${STAGING_DIR}/config/"
-chmod 600 "${STAGING_DIR}/config/.env" "${STAGING_DIR}/config/compose.yml"
+if [[ "${database_mode}" == external ]]; then
+  for config_file in compose.shared-postgres.yml compose.sh database.sh; do
+    rsync -pt -e "${rsync_ssh}" \
+      "${REMOTE_HOST}:${REMOTE_APP_DIR}/${config_file}" \
+      "${STAGING_DIR}/config/"
+  done
+fi
+chmod 600 "${STAGING_DIR}/config/"*
+chmod 600 "${STAGING_DIR}/config/.env"
 
 previous_snapshot=""
 if [[ -L "${BACKUP_ROOT}/latest" ]]; then
@@ -212,6 +250,7 @@ log "Recording snapshot metadata."
   printf 'snapshot_id=%s\n' "${SNAPSHOT_ID}"
   printf 'created_at_utc=%s\n' "$(date -u +%FT%TZ)"
   printf 'database_format=PostgreSQL custom archive\n'
+  printf 'database_mode=%s\n' "${database_mode}"
   printf 'database_consistency=single transaction serializable deferrable\n'
   printf 'storage_engine=%s\n' "${STORAGE_ENGINE}"
   printf 'storage_mode=rsync link-dest incremental snapshot\n'

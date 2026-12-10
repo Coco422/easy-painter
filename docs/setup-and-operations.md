@@ -231,6 +231,8 @@ make deploy
 
 ## 服务器部署（GHCR）
 
+本节的裸 Compose 下载、覆盖、升级和回退命令适用于独立数据库部署。共享 PostgreSQL 17 环境须在生产 `.env` 设置 `EASY_PAINTER_DATABASE_MODE=external`，保留服务器覆盖文件与 helper，手动维护统一使用 `./compose.sh`；自动部署须使用包含适配的新正式 tag。服务器另需 Python 3.10+ 和支持 `!reset` / JSON config 的 Compose。不要直接以仓库基础 Compose 替换现有生产编排并裸启动。配置契约与检查见 [共享 PostgreSQL 维护边界](shared-postgres.md)。
+
 `main` 分支更新相关文件或推送 `vX.Y.Z` 正式版本标签时，GitHub Actions 会构建三个 `linux/amd64` 镜像并推送到 GHCR。`main` 和 `sha-*` 仅用于构建验证与问题定位；每次生产部署必须先创建新的语义化版本，并固定使用对应的 `vX.Y.Z` 镜像标签：
 
 - `ghcr.io/coco422/easy-painter-backend`

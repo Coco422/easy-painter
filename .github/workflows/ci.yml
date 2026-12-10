@@ -75,7 +75,9 @@ jobs:
         run: |
           python3 scripts/version.py check "$RELEASE_TAG"
           git merge-base --is-ancestor HEAD origin/main
-      - name: Check deployment script syntax
-        run: bash -n scripts/deploy-production.sh
-      - name: Run deployment script tests
+      - name: Check deployment and backup script syntax
+        run: |
+          bash -n scripts/deploy-production.sh
+          bash -n scripts/backup-production.sh
+      - name: Run deployment and backup script tests
         run: python3 -m unittest discover -s scripts/tests -v
