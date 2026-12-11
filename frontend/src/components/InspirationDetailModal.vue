@@ -247,7 +247,9 @@ function formatSource(source: string) {
             :alt="item.title"
             :state="unavailable ? 'unavailable' : 'available'"
             :download-name="item.id"
+            public-media
             eager
+            priority="high"
             preview
             @preview-change="previewOpen = $event"
             @invalid="unavailable = true"

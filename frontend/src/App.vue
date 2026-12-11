@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { NConfigProvider } from 'naive-ui'
 import { ArrowUpRight } from 'lucide-vue-next'
 import AppHeader from '@/components/AppHeader.vue'
 import AnnouncementBanner from '@/components/AnnouncementBanner.vue'
@@ -9,7 +8,6 @@ import ToastViewport from '@/components/ui/ToastViewport.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import { fetchPublicMeta } from '@/lib/api'
 import { fetchCurrentUser, isLoggedIn } from '@/lib/auth'
-import { naiveTheme, naiveThemeOverrides } from '@/lib/naive-theme'
 import { initTheme } from '@/lib/theme'
 
 const route = useRoute()
@@ -18,23 +16,21 @@ const isAdminRoute = computed(() => route.path === '/admin')
 const isCanvasRoute = computed(() => route.path === '/canvas' || route.path.startsWith('/canvas/'))
 const isCreateRoute = computed(() => route.path === '/create')
 
-onMounted(async () => {
+onMounted(() => {
   initTheme()
-  try {
-    const meta = await fetchPublicMeta()
-    siteName.value = meta.site_name
-  } catch {
-    // Use default
-  }
+  void fetchPublicMeta()
+    .then((meta) => { siteName.value = meta.site_name })
+    .catch(() => {
+      // Use default
+    })
   if (isLoggedIn()) {
-    await fetchCurrentUser()
+    void fetchCurrentUser()
   }
 })
 </script>
 
 <template>
-  <NConfigProvider :theme="naiveTheme" :theme-overrides="naiveThemeOverrides">
-    <div class="page-shell">
+  <div class="page-shell">
       <AppHeader v-if="!isAdminRoute" :site-name="siteName" />
       <AnnouncementBanner v-if="!isAdminRoute && !isCanvasRoute" />
       <main
@@ -91,5 +87,4 @@ onMounted(async () => {
       <ToastViewport />
       <ConfirmDialog />
     </div>
-  </NConfigProvider>
 </template>

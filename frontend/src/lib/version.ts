@@ -1,7 +1,6 @@
 import { isStableSemver, parseReleaseItems, type ReleaseInfo } from '@/lib/release'
 
 export const APP_VERSION = __APP_VERSION__ || 'dev'
-export const APP_RELEASES: ReleaseInfo[] = __APP_RELEASES__ || []
 export const REPOSITORY_URL = 'https://github.com/Coco422/easy-painter'
 
 const LATEST_RELEASE_API_URL = '/api/v1/meta/releases/latest'

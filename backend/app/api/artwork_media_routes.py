@@ -19,7 +19,7 @@ from app.services.storage import MinioStorageService, StorageError
 artwork_media_router = APIRouter()
 
 
-def stream_asset(asset, request: Request, variant: str, *, reference: bool = False):
+def stream_asset(asset, request: Request, variant: str, *, reference: bool = False, public: bool = False):
     """Call only after authorization, including for conditional requests and HEAD."""
     key = asset.thumbnail_key if variant == 'thumbnail' else (asset.image_object_key if isinstance(asset, Inspiration) else asset.object_key)
     if not key:
@@ -27,8 +27,13 @@ def stream_asset(asset, request: Request, variant: str, *, reference: bool = Fal
     digest = asset.thumbnail_hash if variant == 'thumbnail' else asset.media_hash
     # Keys are immutable after publication, including pre-upgrade originals.
     etag = '"' + (digest or sha256(key.encode()).hexdigest()) + '"'
-    headers = {'Cache-Control': 'private, no-cache, must-revalidate', 'ETag': etag,
-               'Vary': 'Authorization', 'X-Content-Type-Options': 'nosniff'}
+    if public:
+        versioned = bool(digest and request.query_params.get('v') == digest)
+        cache_control = 'public, max-age=86400, stale-while-revalidate=604800' if versioned else 'public, max-age=3600'
+        headers = {'Cache-Control': cache_control, 'ETag': etag, 'X-Content-Type-Options': 'nosniff'}
+    else:
+        headers = {'Cache-Control': 'private, no-cache, must-revalidate', 'ETag': etag,
+                   'Vary': 'Authorization', 'X-Content-Type-Options': 'nosniff'}
     # Auth and resource expiry are checked by the caller before returning 304.
     tags = [value.strip().removeprefix('W/') for value in request.headers.get('if-none-match', '').split(',')]
     if etag in tags or '*' in tags:
@@ -54,7 +59,7 @@ def artwork_file(kind: Literal['job', 'inspiration'], target_id: str, request: R
     asset = resolve_asset(db, kind, target_id, user.id if user else None)
     if asset is None:
         raise HTTPException(404, '作品不存在、未公开或已过期。', headers={'Cache-Control': 'no-store'})
-    return stream_asset(asset, request, variant)
+    return stream_asset(asset, request, variant, public=(kind == 'inspiration' and isinstance(asset, Inspiration)))
 
 
 @artwork_media_router.api_route('/admin/community-submissions/{job_id}/file', methods=['GET', 'HEAD'])

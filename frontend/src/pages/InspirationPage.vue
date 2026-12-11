@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { HelpCircle, LockKeyhole, Search, Sparkles, X } from 'lucide-vue-next'
 
 import GenerationStatsTicker from '@/components/GenerationStatsTicker.vue'
-import InspirationDetailModal from '@/components/InspirationDetailModal.vue'
 import InspirationGrid from '@/components/InspirationGrid.vue'
 import { fetchInspirationCategories, fetchInspirations } from '@/lib/api'
 import { authState } from '@/lib/auth'
 import type { InspirationItem } from '@/lib/types'
+
+const InspirationDetailModal = defineAsyncComponent(() => import('@/components/InspirationDetailModal.vue'))
 
 const GUEST_PREVIEW_LIMIT = 20
 const route = useRoute()
@@ -28,6 +29,7 @@ const selectedSource = ref(typeof route.query.source === 'string' ? route.query.
 const selectedCategory = ref(typeof route.query.category === 'string' ? route.query.category : '')
 const sortMode = ref<'recent' | 'featured'>(route.query.sort === 'featured' ? 'featured' : 'recent')
 const selectedItem = ref<InspirationItem | null>(null)
+const detailMounted = ref(false)
 const scrollSentinel = ref<HTMLElement | null>(null)
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const communityTags = ref<string[]>([])
@@ -139,6 +141,11 @@ function handleCategoryChange(category: string) {
 function handleSortChange(sort: 'recent' | 'featured') {
   sortMode.value = sort
   resetFeed()
+}
+
+function selectItem(item: InspirationItem) {
+  detailMounted.value = true
+  selectedItem.value = item
 }
 
 function selectRelative(delta: number) {
@@ -369,7 +376,7 @@ onMounted(() => {
       <InspirationGrid
         :items="items"
         :loading="loading"
-        @select="selectedItem = $event"
+        @select="selectItem"
       />
 
       <!-- Guest Preview Gate -->
@@ -449,6 +456,7 @@ onMounted(() => {
   </section>
 
   <InspirationDetailModal
+    v-if="detailMounted"
     :item="selectedItem"
     :has-prev="selectedIndex > 0"
     :has-next="selectedIndex >= 0 && selectedIndex < items.length - 1"

@@ -56,23 +56,6 @@ function mount({ live = false, pending = null, jobAge = 60_000 } = {}) {
   }
   const modules = {
     vue, 'lucide-vue-next': new Proxy({}, { get: () => icon }),
-    'naive-ui': {
-      NSelect: {
-        props: ['value', 'options', 'disabled'],
-        setup(props, { attrs, emit }) {
-          return () => vue.h('select', {
-            ...attrs,
-            value: props.value,
-            disabled: props.disabled,
-            onChange: event => emit('update:value', event.target.value),
-          }, (props.options ?? []).map(option => vue.h('option', {
-            key: option.value,
-            value: option.value,
-            disabled: option.disabled,
-          }, option.label)))
-        },
-      },
-    },
     'vue-router': { useRoute: () => ({ query: { prompt: '旧海报' } }), useRouter: () => ({ push() {} }) },
     '@/lib/api': api, '@/lib/auth': { authState: vue.reactive({ user: { id: 'owner', credits: 1000 }, sessionId: 'session' }), fetchCurrentUser: async () => {}, isLoggedIn: () => true },
     '@/lib/browser-crypto': { randomId: () => `key-${++identifier}` },

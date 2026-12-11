@@ -109,6 +109,7 @@ async function quickCopy(item: InspirationItem) {
           v-for="(item, itemIdx) in col"
           :key="item.id"
           class="atelier-card group relative overflow-hidden rounded-md border border-border bg-surface shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-border-accent hover:shadow-md focus-within:border-border-accent focus-within:shadow-md"
+          :class="{ 'atelier-card--deferred': itemIdx > 0 }"
         >
           <!-- Image Surface -->
           <div
@@ -121,7 +122,13 @@ async function quickCopy(item: InspirationItem) {
             @keydown.space.self.prevent="emit('select', item)"
           >
             <div class="atelier-card-media">
-              <ProtectedImage :src="item.thumbnail_url" :alt="item.title" :eager="itemIdx === 0 && colIdx < 2" />
+              <ProtectedImage
+                :src="item.thumbnail_url"
+                :alt="item.title"
+                public-media
+                :eager="itemIdx === 0"
+                :priority="itemIdx === 0 && colIdx < 2 ? 'high' : undefined"
+              />
             </div>
 
             <!-- Glassmorphic Source Pill -->
@@ -203,9 +210,9 @@ async function quickCopy(item: InspirationItem) {
 </template>
 
 <style scoped>
-.atelier-card {
+.atelier-card--deferred {
   content-visibility: auto;
-  contain-intrinsic-size: auto 340px;
+  contain-intrinsic-size: auto none auto 340px;
 }
 .atelier-card-media :deep(.protected-image) {
   min-height: 150px;

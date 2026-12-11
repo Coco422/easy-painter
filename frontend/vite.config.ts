@@ -29,7 +29,6 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return
           if (id.includes('/vue-router/') || id.includes('/@vue/') || id.includes('/vue/')) return 'vue-vendor'
-          if (id.includes('/lucide-vue-next/')) return 'lucide-icons'
         },
       },
     },

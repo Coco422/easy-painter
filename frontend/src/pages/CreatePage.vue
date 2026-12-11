@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { randomId } from '@/lib/browser-crypto'
 import { submitGenerationBatch, validGenerationCount } from '@/lib/generation-batch'
 
 import { useRoute, useRouter } from 'vue-router'
 
-import ArtworkModal from '@/components/ArtworkModal.vue'
 import { fetchArtwork, type Artwork } from '@/lib/artworks'
 import GeneratePanel from '@/components/GeneratePanel.vue'
 import CreationVersions from '@/components/CreationVersions.vue'
+
+const ArtworkModal = defineAsyncComponent(() => import('@/components/ArtworkModal.vue'))
 import { useCreationVersions } from '@/composables/useCreationVersions'
 import { useMediaClock } from '@/composables/useMediaClock'
 import { isRecentCreationJob } from '@/lib/creation-versions'

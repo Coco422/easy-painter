@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   AlertCircle,
@@ -19,8 +19,9 @@ import {
 } from 'lucide-vue-next'
 
 import ArtworkCard from '@/components/ArtworkCard.vue'
-import ArtworkModal from '@/components/ArtworkModal.vue'
 import { confirmAction } from '@/composables/useConfirm'
+
+const ArtworkModal = defineAsyncComponent(() => import('@/components/ArtworkModal.vue'))
 import { syncMediaClock, useMediaClock } from '@/composables/useMediaClock'
 import { toast } from '@/composables/useToast'
 import { clearInvalidFavorites, fetchArtwork, fetchArtworkPage, setFavorite, type Artwork } from '@/lib/artworks'
@@ -45,7 +46,13 @@ const query = ref('')
 const fromDate = ref('')
 const toDate = ref('')
 const selected = ref<Artwork | null>(null)
+const detailMounted = ref(false)
 const columnCount = ref(4)
+
+function selectArtwork(item: Artwork) {
+  detailMounted.value = true
+  selected.value = item
+}
 
 const username = computed(() => String(route.params.username || authState.user?.username || ''))
 const ownGallery = computed(() => props.mode === 'gallery' && username.value === authState.user?.username)
@@ -532,11 +539,13 @@ onBeforeUnmount(() => {
         class="flex min-w-0 flex-1 flex-col gap-4 sm:gap-5"
       >
         <ArtworkCard
-          v-for="item in col"
+          v-for="(item, itemIdx) in col"
           :key="`${item.kind}:${item.id}`"
           :item="item"
           :busy="busy.has(item.id)"
-          @select="selected = item"
+          :eager="itemIdx === 0"
+          :below-fold="itemIdx > 0"
+          @select="selectArtwork(item)"
           @favorite="favorite(item)"
           @invalid="refreshItem(item)"
         />
@@ -602,6 +611,7 @@ onBeforeUnmount(() => {
     </nav>
 
     <ArtworkModal
+      v-if="detailMounted"
       :item="selected"
       :has-prev="selectedIndex > 0"
       :has-next="selectedIndex >= 0 && selectedIndex < visibleItems.length - 1"

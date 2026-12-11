@@ -2,6 +2,7 @@
 import {
   ChevronDown,
   Compass,
+  GitCommitHorizontal,
   Heart,
   History,
   Images,
@@ -15,18 +16,22 @@ import {
   UserRound,
   Wallet,
 } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import logoUrl from '@/assets/brand/logo.png'
-import VersionReleaseDialog from '@/components/VersionReleaseDialog.vue'
 import { toast } from '@/composables/useToast'
 import { authState, isAdmin, isLoggedIn, logout } from '@/lib/auth'
 import { themeState, toggleTheme } from '@/lib/theme'
+import { APP_VERSION } from '@/lib/version'
+
+const VersionReleaseDialog = defineAsyncComponent(() => import('@/components/VersionReleaseDialog.vue'))
 
 defineProps<{ siteName: string }>()
 const router = useRouter()
 const route = useRoute()
 const menuOpen = ref(false)
+const releaseDialogMounted = ref(false)
+const releaseDialogOpen = ref(false)
 const menuRoot = ref<HTMLElement | null>(null)
 const triggerButton = ref<HTMLButtonElement | null>(null)
 
@@ -44,6 +49,12 @@ function closeMenu(returnFocus = false) {
 
 function toggleMenu() {
   menuOpen.value = !menuOpen.value
+}
+
+function openReleaseDialog() {
+  closeMenu()
+  releaseDialogMounted.value = true
+  releaseDialogOpen.value = true
 }
 
 function handleDocumentPointer(event: PointerEvent) {
@@ -97,6 +108,9 @@ async function handleLogout() {
         <img
           :src="logoUrl"
           alt=""
+          width="32"
+          height="32"
+          decoding="async"
           aria-hidden="true"
           class="brand-logo-mark h-8 w-8 shrink-0 rounded-full object-contain transition-transform duration-200 group-hover:scale-105"
         />
@@ -251,7 +265,15 @@ async function handleLogout() {
               </div>
 
               <div class="mt-1.5 flex items-center justify-between gap-1 border-t border-border pt-1.5">
-                <VersionReleaseDialog />
+                <button
+                  type="button"
+                  class="relative inline-flex h-8 items-center gap-1.5 rounded-sm px-2 font-mono text-[11.5px] font-semibold text-muted transition-colors hover:bg-hover hover:text-primary"
+                  title="查看版本更新"
+                  @click="openReleaseDialog"
+                >
+                  <GitCommitHorizontal :size="14" aria-hidden="true" />
+                  <span>{{ APP_VERSION }}</span>
+                </button>
                 <button
                   v-if="isLoggedIn()"
                   type="button"
@@ -307,6 +329,11 @@ async function handleLogout() {
       </router-link>
     </nav>
   </header>
+  <VersionReleaseDialog
+    v-if="releaseDialogMounted"
+    :open="releaseDialogOpen"
+    @close="releaseDialogOpen = false"
+  />
 </template>
 
 <style scoped>

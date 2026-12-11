@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, reactive, ref, type Component } from 'v
 import {
   NButton,
   NCard,
+  NConfigProvider,
   NDialogProvider,
   NForm,
   NFormItem,
@@ -14,6 +15,7 @@ import {
 import { Cpu, GalleryVerticalEnd, Gauge, Group, ListTodo, LogOut, Megaphone, Menu, Server, Users, Wallet } from 'lucide-vue-next'
 
 import { adminLogout, adminVerify, authState } from '@/lib/auth'
+import { naiveTheme, naiveThemeOverrides } from '@/lib/naive-theme'
 
 type SectionKey = 'overview' | 'providers' | 'models' | 'users' | 'groups' | 'jobs' | 'billing' | 'recharge' | 'inspirations' | 'announcements'
 
@@ -94,8 +96,9 @@ function handleAuthExpired() {
 </script>
 
 <template>
-  <NMessageProvider>
-    <NDialogProvider>
+  <NConfigProvider :theme="naiveTheme" :theme-overrides="naiveThemeOverrides">
+    <NMessageProvider>
+      <NDialogProvider>
       <div class="admin-page">
           <div v-if="!authenticated" class="admin-auth-wrap">
             <NCard class="admin-auth-card" title="管理后台" size="large" :bordered="true">
@@ -164,4 +167,5 @@ function handleAuthExpired() {
         </div>
       </NDialogProvider>
     </NMessageProvider>
+  </NConfigProvider>
 </template>

@@ -41,8 +41,8 @@ def data():
     db.close(); engine.dispose()
 
 
-def req(headers=None, method='GET'):
-    return Request({'type': 'http', 'method': method, 'path': '/',
+def req(headers=None, method='GET', query_string=''):
+    return Request({'type': 'http', 'method': method, 'path': '/', 'query_string': query_string.encode(),
                     'headers': [(k.encode(), v.encode()) for k,v in (headers or {}).items()]})
 
 
@@ -320,3 +320,59 @@ def test_invalid_favorite_filter_handles_curated_import_without_source_job(data)
     db.commit()
     assert favorite_page(db,owner,'unavailable').total==1
     assert routes.clear_unavailable_favorites(db,owner)['removed']==1
+
+
+def test_public_inspiration_media_uses_cdn_cache_headers_while_job_media_stays_private(data, monkeypatch):
+    from app.api import inspiration_routes
+
+    db, owner, _, job = data
+    thumb_hash = 'd' * 64
+    media_hash = 'e' * 64
+    item = Inspiration(
+        id='pub-1',
+        title='Public Inspiration',
+        prompt='prompt',
+        source='imported',
+        image_url='/api/v1/inspirations/pub-1/file',
+        image_object_key='inspirations/pub-1.png',
+        media_hash=media_hash,
+        media_size_bytes=128,
+        thumbnail_key='inspirations/pub-1.webp',
+        thumbnail_hash=thumb_hash,
+        thumbnail_size_bytes=42,
+        media_state=MediaState.AVAILABLE,
+    )
+    db.add(item)
+    db.commit()
+    monkeypatch.setattr(media, 'MinioStorageService', lambda: pytest.fail('HEAD/304 must not read object storage'))
+
+    versioned = media.artwork_file('inspiration', item.id, req(method='HEAD', query_string=f'v={thumb_hash}'), 'thumbnail', db, None)
+    assert versioned.headers['cache-control'] == 'public, max-age=86400, stale-while-revalidate=604800'
+    assert 'vary' not in versioned.headers
+    assert versioned.headers['etag'] == f'"{thumb_hash}"'
+
+    unversioned = media.artwork_file('inspiration', item.id, req(method='HEAD'), 'thumbnail', db, None)
+    assert unversioned.headers['cache-control'] == 'public, max-age=3600'
+    assert 'vary' not in unversioned.headers
+
+    not_modified = media.artwork_file('inspiration', item.id, req({'if-none-match': f'"{thumb_hash}"'}, query_string=f'v={thumb_hash}'), 'thumbnail', db, None)
+    assert not_modified.status_code == 304
+    assert not_modified.headers['cache-control'] == 'public, max-age=86400, stale-while-revalidate=604800'
+
+    original_head = inspiration_routes.stream_inspiration_file(item.id, req(method='HEAD'), db)
+    assert original_head.headers['cache-control'] == 'public, max-age=3600'
+    assert original_head.headers['etag'] == f'"{media_hash}"'
+    assert original_head.headers['content-length'] == '128'
+    original_304 = inspiration_routes.stream_inspiration_file(item.id, req({'if-none-match': f'"{media_hash}"'}), db)
+    assert original_304.status_code == 304
+
+    job_head = media.artwork_file('job', job.id, req(method='HEAD'), 'thumbnail', db, owner)
+    assert job_head.headers['cache-control'] == 'private, no-cache, must-revalidate'
+    assert job_head.headers['vary'] == 'Authorization'
+
+    item.deleted_at = datetime.now(timezone.utc)
+    db.commit()
+    with pytest.raises(HTTPException) as exc:
+        media.artwork_file('inspiration', item.id, req(method='HEAD', query_string=f'v={thumb_hash}'), 'thumbnail', db, None)
+    assert exc.value.status_code == 404
+    assert exc.value.headers['Cache-Control'] == 'no-store'

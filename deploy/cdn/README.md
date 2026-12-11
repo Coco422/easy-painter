@@ -1,4 +1,21 @@
-# 域名迁移提示页
+# CDN 配置
+
+## 压缩与缓存
+
+生产边缘由 DokiDoki CDN 管理。启用内容压缩，优先 Brotli、兼容 Gzip，覆盖 JS/CSS/HTML/JSON/SVG；源站 Nginx 同时提供 Gzip。缓存启用源站 `Cache-Control: max-age` 控制，保留完整协议、域名、路径及查询参数作为缓存键，不忽略 `variant` 或 `v`。
+
+缓存规则从上到下匹配：
+
+1. 公开文件通配符 `/api/v1/artworks/inspiration/*` 与 `/api/v1/inspirations/*/file*`：仅缓存 GET 的成功响应，遵循源站公共缓存有效期；控制台的多个通配符使用顿号（`、`）分隔。
+2. `/api/*`：不缓存，包括私有作品、参考图、鉴权和管理接口。
+3. `/assets/*`：遵循源站一年有效期；`/favicon.png` 与 `/apple-touch-icon.png`：七天。
+4. HTML 与其他未列出的路径：不缓存，页面入口遵循源站 `no-cache`；关闭系统默认缓存条件，避免隐式扩展范围。
+
+缓存条件必须跳过 `private`、`no-cache`、`no-store` 和带 `Set-Cookie` 的响应，只缓存 HTTP 200。保留既有域名迁移及访问防护规则。验证时使用 GET 检查 `Content-Encoding`、`Cache-Control`、`ETag`、`X-Cache` 与 `Age`，重复请求同一完整 URL 确认命中，并以不同 `variant`/`v` 检查缓存隔离。私有请求及 HTML 应为 BYPASS；鉴权成功的私有图片还应保留 `Vary: Authorization`。
+
+边缘回退时停用新增公开图片与图标条件、恢复原缓存选项及压缩开关；应用回退固定此前验证过的正式版本 tag。边缘缓存不会即时撤销已经缓存的公开图片，撤下公开内容后如需立即失效，应对对应完整 URL 执行刷新。
+
+## 域名迁移提示页
 
 `domain-migration.js` 包含独立 HTML 模板和 GoEdge 请求匹配逻辑。部署时在私有运维副本中替换 `migrationConfig`，真实主机名不写入仓库。
 

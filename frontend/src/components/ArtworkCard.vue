@@ -10,7 +10,7 @@ import type { Artwork } from '@/lib/artworks'
 import { resolveImageLayout } from '@/lib/image-layout'
 import { mediaAvailable } from '@/lib/media-state'
 
-const props = defineProps<{ item: Artwork; busy?: boolean }>()
+const props = defineProps<{ item: Artwork; busy?: boolean; eager?: boolean; belowFold?: boolean }>()
 const emit = defineEmits<{ select: []; favorite: []; invalid: [] }>()
 
 const router = useRouter()
@@ -46,6 +46,7 @@ function quickRemix() {
 <template>
   <article
     class="atelier-artwork-card group relative overflow-hidden rounded-md border border-border bg-surface shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-border-accent hover:shadow-md focus-within:border-border-accent focus-within:shadow-md"
+    :class="{ 'atelier-artwork-card--deferred': belowFold }"
   >
     <!-- Image Surface -->
     <div
@@ -63,6 +64,7 @@ function quickRemix() {
         :state="item.media_state"
         :expires-at="item.media_expires_at"
         :alt="item.title || item.prompt || '作品预览'"
+        :eager="eager"
         @loaded="loaded"
         @invalid="emit('invalid')"
       />
@@ -189,9 +191,9 @@ function quickRemix() {
 </template>
 
 <style scoped>
-.atelier-artwork-card {
+.atelier-artwork-card--deferred {
   content-visibility: auto;
-  contain-intrinsic-size: auto 340px;
+  contain-intrinsic-size: auto none auto 340px;
 }
 .artwork-preview :deep(.protected-image) {
   min-height: 140px;

@@ -1,12 +1,13 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 
 import { isLoggedIn } from '@/lib/auth'
+import InspirationPage from '@/pages/InspirationPage.vue'
 
 const routes = [
   { path: '/mcp', component: () => import('@/pages/AgentConnectPage.vue') },
   { path: '/mcp/authorize', component: () => import('@/pages/AgentAuthorizePage.vue') },
   { path: '/mcp/callback', component: () => import('@/pages/AgentTestPage.vue') },
-  { path: '/', component: () => import('@/pages/InspirationPage.vue') },
+  { path: '/', component: InspirationPage },
   { path: '/create', component: () => import('@/pages/CreatePage.vue') },
   { path: '/canvas/:id?', component: () => import('@/pages/CanvasPage.vue'), beforeEnter: (to: RouteLocationNormalized) => {
     if (!isLoggedIn()) return { path: '/login', query: { redirect: to.fullPath } }

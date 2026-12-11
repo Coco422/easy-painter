@@ -2,12 +2,12 @@
 import ProtectedImage from '@/components/ProtectedImage.vue'
 import MediaExpiry from '@/components/MediaExpiry.vue'
 import { Check, ChevronDown, History, ImagePlus, Loader2, Sparkles, X } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { NSelect } from 'naive-ui'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 
 import BaseDialog from '@/components/ui/BaseDialog.vue'
-import ReferenceHistoryDrawer from '@/components/ReferenceHistoryDrawer.vue'
 import { confirmAction } from '@/composables/useConfirm'
+
+const ReferenceHistoryDrawer = defineAsyncComponent(() => import('@/components/ReferenceHistoryDrawer.vue'))
 import { useReferenceImages } from '@/composables/useReferenceImages'
 import { ApiError } from '@/lib/api'
 import { resolveImageLayout } from '@/lib/image-layout'
@@ -114,7 +114,13 @@ const batchOptions: BatchCount[] = [1, 2, 4]
 const fileInput = ref<HTMLInputElement | null>(null)
 const isDragging = ref(false)
 const drawerOpen = ref(false)
+const drawerMounted = ref(false)
 const sizePickerOpen = ref(false)
+
+function openReferenceDrawer() {
+  drawerMounted.value = true
+  drawerOpen.value = true
+}
 const referenceError = ref('')
 const uploadingBatch = ref(false)
 const referenceLimit = computed(() => selectedModelConfig.value?.supports_reference_image === false ? 0 : (selectedModelConfig.value?.max_reference_images ?? 5))
@@ -363,7 +369,7 @@ function removePreset(id: string) {
             title="参考图历史"
             aria-label="参考图历史"
             :disabled="uploading || uploadingBatch || submitting"
-            @click="drawerOpen = true"
+            @click="openReferenceDrawer"
           >
             <History :size="15" />
             <span>历史</span>
@@ -381,26 +387,86 @@ function removePreset(id: string) {
       </div>
     </div>
 
-    <ReferenceHistoryDrawer v-model:open="drawerOpen" :selection-limit="referenceLimit" :selection-disabled="uploadingBatch || submitting" @select="handleSelect" />
+    <ReferenceHistoryDrawer v-if="drawerMounted" v-model:open="drawerOpen" :selection-limit="referenceLimit" :selection-disabled="uploadingBatch || submitting" @select="handleSelect" />
 
     <p v-if="presetNotice && !editMode" class="creation-notice" role="status">{{ presetNotice }}</p>
 
     <div class="parameter-pills" role="group" aria-label="生成参数">
       <div class="pill pill--select pill--model">
-        <span class="pill-label">模型<em v-if="hasDiscount" class="discount-badge">优惠</em></span>
-        <NSelect class="parameter-select" aria-label="模型" :value="selectedModel" :options="modelOptions" :disabled="submitting || uploading || uploadingBatch" size="small" @update:value="updateModel" />
+        <label class="pill-label" for="creation-model">模型<em v-if="hasDiscount" class="discount-badge">优惠</em></label>
+        <div class="parameter-select-wrap">
+          <select
+            id="creation-model"
+            name="model"
+            class="parameter-select"
+            aria-label="模型"
+            :value="selectedModel"
+            :disabled="submitting || uploading || uploadingBatch"
+            @change="updateModel(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="option in modelOptions" :key="option.value" :value="option.value" :disabled="option.disabled">
+              {{ option.label }}
+            </option>
+          </select>
+          <ChevronDown :size="13" class="parameter-select-chevron" aria-hidden="true" />
+        </div>
       </div>
       <div v-if="!editMode" class="pill pill--select">
-        <span class="pill-label">创作用途</span>
-        <NSelect class="parameter-select" aria-label="创作用途" :value="template" :options="templateOptions" :disabled="submitting" size="small" @update:value="updateTemplate" />
+        <label class="pill-label" for="creation-template">创作用途</label>
+        <div class="parameter-select-wrap">
+          <select
+            id="creation-template"
+            name="template"
+            class="parameter-select"
+            aria-label="创作用途"
+            :value="template"
+            :disabled="submitting"
+            @change="updateTemplate(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="option in templateOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+          <ChevronDown :size="13" class="parameter-select-chevron" aria-hidden="true" />
+        </div>
       </div>
       <div v-if="!editMode" class="pill pill--select">
-        <span class="pill-label">视觉风格</span>
-        <NSelect class="parameter-select" aria-label="视觉风格" :value="style" :options="styleOptions" :disabled="submitting" size="small" @update:value="updateStyle" />
+        <label class="pill-label" for="creation-style">视觉风格</label>
+        <div class="parameter-select-wrap">
+          <select
+            id="creation-style"
+            name="style"
+            class="parameter-select"
+            aria-label="视觉风格"
+            :value="style"
+            :disabled="submitting"
+            @change="updateStyle(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="option in styleOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+          <ChevronDown :size="13" class="parameter-select-chevron" aria-hidden="true" />
+        </div>
       </div>
       <div v-if="!editMode" class="pill pill--select">
-        <span class="pill-label">图中文字</span>
-        <NSelect class="parameter-select" aria-label="图中文字" :value="language" :options="languageOptions" :disabled="submitting" size="small" @update:value="updateLanguage" />
+        <label class="pill-label" for="creation-language">图中文字</label>
+        <div class="parameter-select-wrap">
+          <select
+            id="creation-language"
+            name="language"
+            class="parameter-select"
+            aria-label="图中文字"
+            :value="language"
+            :disabled="submitting"
+            @change="updateLanguage(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="option in languageOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+          <ChevronDown :size="13" class="parameter-select-chevron" aria-hidden="true" />
+        </div>
       </div>
       <div class="pill pill--action pill--size">
         <span class="pill-label">尺寸</span>
@@ -674,16 +740,89 @@ function removePreset(id: string) {
   font-style: normal;
   font-weight: 600;
 }
-.parameter-select { width: 100%; min-width: 0; }
-.parameter-select :deep(.n-base-selection) { min-width: 0; width: 100%; height: 26px; border: 0; background: transparent; box-shadow: none; }
-.parameter-select :deep(.n-base-selection-label) { min-width: 0; padding: 0; background: transparent; }
-.parameter-select :deep(.n-base-selection-input) { min-width: 0; color: var(--text-primary); font: 500 12.5px var(--font-body); }
-.parameter-select :deep(.n-base-selection-input__content) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.parameter-select :deep(.n-base-selection__border),
-.parameter-select :deep(.n-base-selection__state-border) { display: none; }
-.parameter-select :deep(.n-base-selection .n-base-suffix) { width: 18px; }
-.parameter-select :deep(.n-base-selection .n-base-suffix__arrow) { font-size: 12px; color: var(--text-muted); }
-.parameter-select :deep(.n-base-selection--disabled) { opacity: 0.6; }
+.parameter-select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.parameter-select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 20px 0 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  font: 500 12.5px var(--font-body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.parameter-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.parameter-select option {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+.parameter-select-chevron {
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  color: var(--text-muted);
+}
+@supports (appearance: base-select) {
+  .parameter-select,
+  .parameter-select::picker(select) {
+    appearance: base-select;
+  }
+  .parameter-select {
+    display: flex;
+    align-items: center;
+  }
+  .parameter-select::picker-icon {
+    display: none;
+  }
+  .parameter-select::picker(select) {
+    margin-top: 6px;
+    padding: 4px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-md);
+    font: 500 12.5px/1.4 var(--font-body);
+  }
+  .parameter-select option {
+    padding: 7px 10px;
+    border-radius: 7px;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+  .parameter-select option:hover {
+    background: var(--bg-hover);
+  }
+  .parameter-select option:checked {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-weight: 600;
+  }
+  .parameter-select option:disabled {
+    color: var(--text-muted);
+    cursor: not-allowed;
+  }
+  .parameter-select option::checkmark {
+    color: var(--accent-strong);
+    font-size: 11px;
+  }
+}
 
 .pill--model,
 .pill--quantity { grid-column: 1 / -1; }

@@ -4,11 +4,11 @@ import logging
 from collections import Counter
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
+from app.api.artwork_media_routes import stream_asset
 from app.core.auth import get_current_user_optional
 from app.db.session import get_db
 from app.models.inspiration import Inspiration
@@ -16,7 +16,6 @@ from app.models.media import MediaState
 from app.models.user import User
 from app.schemas.inspiration import InspirationFeedResponse, InspirationItemResponse
 from app.services.artworks import media_url
-from app.services.storage import MinioStorageService, StorageError
 
 logger = logging.getLogger(__name__)
 inspiration_router = APIRouter()
@@ -132,22 +131,9 @@ def list_inspiration_categories(
     return [category for category, _ in counts.most_common(limit)]
 
 
-@inspiration_router.get("/inspirations/{inspiration_id}/file")
-def stream_inspiration_file(inspiration_id: str, db: Session = Depends(get_db)):
+@inspiration_router.api_route("/inspirations/{inspiration_id}/file", methods=["GET", "HEAD"])
+def stream_inspiration_file(inspiration_id: str, request: Request, db: Session = Depends(get_db)):
     item = db.get(Inspiration, inspiration_id)
     if not item or item.deleted_at is not None or item.media_state != MediaState.AVAILABLE or not item.image_object_key:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="图片不存在。")
-    storage = MinioStorageService()
-    try:
-        opened = storage.open_object(item.image_object_key)
-    except StorageError:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="图片读取失败。",
-            headers={"Cache-Control": "no-store"},
-        ) from None
-    return StreamingResponse(
-        storage.iter_response(opened),
-        media_type=item.media_content_type or "image/jpeg",
-        headers={"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"},
-    )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="图片不存在。", headers={"Cache-Control": "no-store"})
+    return stream_asset(item, request, "original", public=True)

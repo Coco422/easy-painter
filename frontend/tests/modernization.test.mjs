@@ -243,3 +243,64 @@ test('a delayed favorite cannot replace the next inspiration or leak its error i
     assert.equal(favorite().props.disabled, false)
   } finally { app.unmount() }
 })
+
+test('public ProtectedImage renders native img with loading/fetchpriority and defers ImageViewer until preview click', async () => {
+  let fetched = 0
+  let viewerLoaded = 0
+  const authState = vue.reactive({ sessionId: 's1', adminToken: null })
+  const modules = {
+    vue,
+    '@/lib/auth': {
+      authState,
+      fetchImageFile: () => { fetched++; throw new Error('public media must not use authenticated fetch') },
+      getAdminAuthHeader: () => ({}),
+      getAuthHeader: () => ({}),
+    },
+    '@/lib/media-state': { mediaAvailable: () => true, retryableMediaStatus: () => false, sameOriginMedia: () => true },
+    '@/composables/useMediaClock': { useMediaClock: () => vue.ref(Date.now()) },
+    '@/lib/image-download': { downloadObjectUrl() {} },
+    '@/components/ImageViewer.vue': component({
+      props: ['src', 'show'],
+      setup(props) {
+        viewerLoaded++
+        return () => vue.h('div', { 'data-viewer': props.src, 'data-show': String(props.show) })
+      },
+    }),
+  }
+  const ProtectedImage = compileComponent(new URL('../src/components/ProtectedImage.vue', import.meta.url), modules, {
+    window: { location: { origin: 'https://example.test' } },
+    URL: { revokeObjectURL() {}, createObjectURL() { return 'blob:never' } },
+    fetch: () => { fetched++; throw new Error('public media must not fetch on render') },
+    setTimeout,
+    clearTimeout,
+  })
+  const root = node('root')
+  const app = renderer.createApp({
+    setup: () => () => vue.h(ProtectedImage, {
+      src: '/api/v1/artworks/inspiration/1/file?variant=thumbnail&v=abc',
+      alt: '山水',
+      publicMedia: true,
+      eager: true,
+      priority: 'high',
+      preview: true,
+    }),
+  })
+  app.mount(root)
+  try {
+    await flush()
+    const img = all(root).find(n => n.tag === 'img')
+    assert.ok(img)
+    assert.equal(img.props.src, '/api/v1/artworks/inspiration/1/file?variant=thumbnail&v=abc')
+    assert.equal(img.props.loading, 'eager')
+    assert.equal(img.props.fetchpriority, 'high')
+    assert.equal(fetched, 0)
+    assert.equal(viewerLoaded, 0)
+    img.props.onLoad({ target: img })
+    authState.sessionId = 's2'
+    await flush()
+    img.props.onClick({ stopPropagation() {} })
+    await flush()
+    assert.equal(viewerLoaded, 1)
+    assert.ok(all(root).find(n => n.props['data-viewer'] === '/api/v1/artworks/inspiration/1/file?variant=thumbnail&v=abc' && n.props['data-show'] === 'true'))
+  } finally { app.unmount() }
+})

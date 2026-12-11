@@ -4,18 +4,17 @@ import {
   ArrowUpCircle,
   CheckCircle2,
   ExternalLink,
-  GitCommitHorizontal,
   Info,
   LoaderCircle,
   RefreshCw,
   X,
 } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { compareSemver, type ReleaseInfo } from '@/lib/release'
+import { APP_RELEASES } from '@/lib/releases-data'
 import {
-  APP_RELEASES,
   APP_VERSION,
   fetchLatestGitHubRelease,
   REPOSITORY_URL,
@@ -24,16 +23,15 @@ import {
 
 type CheckState = 'idle' | 'checking' | 'current' | 'update' | 'ahead' | 'none' | 'error'
 
-const open = ref(false)
+const props = defineProps<{ open: boolean }>()
+const emit = defineEmits<{ close: [] }>()
+
 const checkState = ref<CheckState>('idle')
 const remoteRelease = ref<RemoteReleaseInfo | null>(null)
 let requestController: AbortController | null = null
 
 const localReleases = APP_RELEASES.filter((release) => release.version !== 'Unreleased')
 const latestVersion = computed(() => remoteRelease.value?.version ?? '')
-const hasNewVersion = computed(() => (
-  remoteRelease.value ? compareSemver(remoteRelease.value.version, APP_VERSION) > 0 : false
-))
 const latestVersionLabel = computed(() => {
   if (checkState.value === 'checking') return '查询中…'
   if (checkState.value === 'none') return '暂无'
@@ -67,14 +65,17 @@ function releaseTypeClasses(type: string) {
   return 'bg-hover text-muted'
 }
 
-function openDialog() {
-  open.value = true
-  void checkForUpdates()
+function closeDialog() {
+  emit('close')
 }
 
-function closeDialog() {
-  open.value = false
-}
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen) void checkForUpdates()
+  },
+  { immediate: true },
+)
 
 async function checkForUpdates() {
   if (checkState.value === 'checking') return
@@ -107,21 +108,6 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <button
-    type="button"
-    class="relative inline-flex h-8 items-center gap-1.5 rounded-sm px-2 font-mono text-[11.5px] font-semibold text-muted transition-colors hover:bg-hover hover:text-primary"
-    title="查看版本更新"
-    @click="openDialog"
-  >
-    <GitCommitHorizontal :size="14" aria-hidden="true" />
-    <span>{{ APP_VERSION }}</span>
-    <span
-      v-if="hasNewVersion"
-      class="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-success"
-      aria-label="有新版本"
-    />
-  </button>
-
   <BaseDialog
     :open="open"
     aria-labelledby="version-dialog-title"
