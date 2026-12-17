@@ -8,6 +8,7 @@ export interface PendingRevision {
 }
 export interface CreationHistory {
   parents: Record<string, string | null>
+  references?: Record<string, string[]>
   pending: PendingRevision | null
 }
 export const MAX_CREATION_VERSIONS = 100
@@ -17,6 +18,19 @@ export const isRecentCreationJob = (job: { created_at: string }, now = Date.now(
 export const creationHistoryKey = (ownerId: string) => `easy-painter:creation-versions:${ownerId}`
 export const emptyCreationHistory = (): CreationHistory => ({ parents: {}, pending: null })
 const identifier = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{1,128}$/.test(value)
+
+function validReferences(ids: unknown): ids is string[] {
+  return Array.isArray(ids) && ids.every(identifier) && new Set(ids).size === ids.length
+}
+
+export function versionPath(id: string, parents: CreationHistory['parents']) {
+  const path = new Set<string>()
+  while (id && !path.has(id) && identifier(id)) {
+    path.add(id)
+    id = Object.hasOwn(parents, id) ? parents[id] ?? '' : ''
+  }
+  return [...path].reverse()
+}
 
 export function parseCreationHistory(raw: string | null): CreationHistory {
   try {
@@ -37,8 +51,12 @@ export function parseCreationHistory(raw: string | null): CreationHistory {
     const valid = pending && identifier(pending.key) && identifier(pending.parentId) && request &&
       typeof request.prompt === 'string' && request.prompt.length > 0 && request.prompt.length <= 20000 &&
       typeof request.model === 'string' && request.model.length <= 128 && typeof request.size === 'string' && request.size.length <= 32 &&
-      Array.isArray(request.reference_image_ids) && request.reference_image_ids.length === 1 && request.reference_image_ids.every(identifier)
-    return { parents, pending: valid ? pending : null }
+      validReferences(request.reference_image_ids) && request.reference_image_ids.length > 0
+    const references = Object.fromEntries(Object.keys(parents).flatMap(id => {
+      const ids = data?.references?.[id]
+      return validReferences(ids) && (!parents[id] || ids.length) ? [[id, ids]] : []
+    }))
+    return { parents, pending: valid ? pending : null, references }
   } catch { return emptyCreationHistory() }
 }
 

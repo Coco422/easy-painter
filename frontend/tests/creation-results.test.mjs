@@ -1,8 +1,10 @@
+import * as styleLibrary from '../src/lib/style-card.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import * as vue from 'vue'
 import { compileComponent, compileModule, node, renderer, all, hasClass, textOf } from './helpers/vue-renderer.mjs'
+import * as references from '../src/lib/reference-inputs.ts'
 import * as versions from '../src/lib/creation-versions.ts'
 import * as media from '../src/lib/media-state.ts'
 import * as quipLibrary from '../src/lib/generation-quips.ts'
@@ -18,21 +20,27 @@ const modules = {
   'lucide-vue-next': { ArrowRight: icon, GitBranch: icon, Layers: icon, Loader2: icon, PencilLine: icon, Plus: icon, Sparkles: icon },
   './ProtectedImage.vue': { __esModule: true, default: { props: ['alt'], setup: (props, { attrs }) => () => vue.h('img', { ...attrs, alt: props.alt }) } },
   './MediaExpiry.vue': { __esModule: true, default: () => vue.h('span') },
-  '@/lib/creation-versions': versions,
+  '@/lib/reference-inputs': references, '@/lib/creation-versions': versions,
   '@/lib/media-state': media,
   '@/composables/useMediaClock': mediaClock, './useMediaClock': mediaClock,
   '@/lib/generation-quips': quipLibrary,
   '@/lib/image-layout': imageLayout,
 }
+modules['@/lib/auth'] = { authState: vue.reactive({ sessionId: 'session' }) }
+modules['@/lib/creation-presets'] = await import('../src/lib/creation-presets.ts')
+modules['@/lib/vision'] = styleLibrary
+modules['@/components/VisionTools.vue'] = modules['./VisionTools.vue'] = { __esModule: true, default: () => vue.h('span') }
+modules['@/composables/useAppliedStyle'] = compileModule(fs.readFileSync(new URL('../src/composables/useAppliedStyle.ts', import.meta.url), 'utf8'), modules)
 modules['@/composables/useGenerationQuips'] = compileModule(fs.readFileSync(new URL('../src/composables/useGenerationQuips.ts', import.meta.url), 'utf8'), modules)
 modules['./GenerationWaiting.vue'] = { __esModule: true, default: compileComponent(new URL('../src/components/GenerationWaiting.vue', import.meta.url), modules) }
 const Component = compileComponent(filename, modules)
 function mount({ parents = {}, selectedId = 'a', ids = ['a', 'b', 'c'], edits = [], overrides = {}, membership = {} } = {}) {
   const jobs = [...ids, ...edits].map((job_id, index) => ({ job_id, created_at: `2026-01-01T00:00:0${index}Z`, prompt: '绘图描述', status: 'succeeded', model: 'm', size: 'auto', credit_cost: 5, billing_status: 'settled', media_state: 'available', image_url: `/image/${job_id}`, ...overrides[job_id] }))
-  const props = vue.reactive({ jobs, parents, selectedId, drafting: false, membership: { a: 'one', b: 'one', c: 'two', 'b-edit': 'edit-submission', ...membership }, busy: false, pending: false, editModel: 'm', editCost: 5, editSize: 'auto', maxLength: 4000, canvases: [] })
+  const props = vue.reactive({ jobs, parents, selectedId, drafting: false, membership: { a: 'one', b: 'one', c: 'two', 'b-edit': 'edit-submission', ...membership }, busy: false, pending: false, editModel: 'm', editCost: 5, editLimit: 5, editReferences: [], editSize: 'auto', maxLength: 4000, canvases: [] })
   const selected = []
   const events = []
   const app = renderer.createApp({ setup: () => () => vue.h(Component, { ...props, onSelect: id => { selected.push(id); props.selectedId = id; props.drafting = false }, onNew: () => { props.drafting = true }, onRetry: job => events.push(['retry', job.job_id]), onDismiss: id => events.push(['dismiss', id]) }) })
+  app.component('router-link', { setup: (_, { slots }) => () => vue.h('a', null, slots.default?.()) })
   const root = node('root')
   app.mount(root)
   return { root, props, selected, events, app, find: cls => all(root).filter(item => hasClass(item, cls)) }

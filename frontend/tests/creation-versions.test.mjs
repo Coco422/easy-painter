@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseCreationHistory, creationVersionRows, creationResultBatches, creationHistoryKey, isRecentCreationJob } from '../src/lib/creation-versions.ts'
-import { appendGenerationImage } from '../src/lib/canvas/from-generation.ts'
-import { newProject, newNode, validateProject } from '../src/lib/canvas/model.ts'
+import { versionPath, parseCreationHistory, creationVersionRows, creationResultBatches, creationHistoryKey, isRecentCreationJob } from '../src/lib/creation-versions.ts'
+import { appendGenerationImage, appendVersionPath } from '../src/lib/canvas/from-generation.ts'
+import { generationInputs, newProject, newNode, validateProject } from '../src/lib/canvas/model.ts'
 
 test('recent drawings use a rolling 24-hour cutoff across midnight and timezone offsets', () => {
   const now = Date.parse('2026-11-26T00:30:00+08:00')
@@ -112,4 +112,37 @@ test('adding a result to an existing canvas preserves prior content and never cr
   assert.match(result.nodes[3].text,/job-1/)
   p.nodes=Array.from({length:298},()=>newNode('text',{x:0,y:0}))
   assert.throws(()=>appendGenerationImage(p,{width:1,height:1}),/节点已达上限/)
+})
+
+test('V8 imports the parent path and its ordered extra images, never siblings or inherited inputs', () => {
+  const parents = { a: null, b: 'a', c: 'b', d: 'c', e: 'd', f: 'e', g: 'f', fork: 'b', h: 'g', peer: null }
+  const ids = versionPath('h', parents)
+  assert.deepEqual(ids, [...'abcdefgh'])
+  assert.deepEqual(versionPath('fork', parents), ['a', 'b', 'fork'])
+  assert.deepEqual(versionPath('b', { b: 'a', a: 'b' }), ['a', 'b'])
+  const versions = ids.map((id, index) => ({
+    jobId: id, label: 'V' + (index + 1), prompt: '改图 ' + id, model: 'm', size: 'auto',
+    assetId: index === 2 ? undefined : String(index + 1).repeat(64),
+    extras: index === 0 ? ['a'.repeat(64)] : index === 7 ? ['b'.repeat(64), undefined] : [],
+    referencesKnown: index !== 2,
+  }))
+  const project = validateProject(appendVersionPath(newProject('user'), versions), 'user')
+  const generators = project.nodes.filter(node => node.type === 'generation')
+  assert.equal(generators.length, 1)
+  assert.equal(project.runs.length, 0)
+  assert.equal(project.nodes.length, 20)
+  assert.equal(project.edges.length, 19)
+  assert.match(project.nodes.find(node => node.title === 'V8 · 修改记录').text, /图一：V7 .*图二：参考图.*图三：不可用/)
+  assert.ok(project.nodes.some(node => node.title === 'V3 · 结果不可用'))
+  assert.equal(generators[0].prompt, '')
+  assert.deepEqual(generationInputs(project, generators[0].id).assets, ['8'.repeat(64)])
+  assert.equal(generationInputs(project, generators[0].id).text, '')
+})
+
+test('history retains only valid ordered references belonging to retained versions', () => {
+  const history = parseCreationHistory(JSON.stringify({
+    parents: { a: null, b: 'a', c: 'a', d: 'a' },
+    references: { a: [], b: ['parent', 'extra'], c: ['dup', 'dup'], d: ['../bad'], removed: ['unused'] },
+  }))
+  assert.deepEqual(history.references, { a: [], b: ['parent', 'extra'] })
 })

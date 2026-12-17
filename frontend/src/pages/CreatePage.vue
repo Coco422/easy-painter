@@ -10,6 +10,7 @@ import GeneratePanel from '@/components/GeneratePanel.vue'
 import CreationVersions from '@/components/CreationVersions.vue'
 
 const ArtworkModal = defineAsyncComponent(() => import('@/components/ArtworkModal.vue'))
+import { confirmAction } from '@/composables/useConfirm'
 import { useCreationVersions } from '@/composables/useCreationVersions'
 import { useMediaClock } from '@/composables/useMediaClock'
 import { isRecentCreationJob } from '@/lib/creation-versions'
@@ -109,6 +110,7 @@ async function scrollToResults() {
 async function startNewDrawing() {
   if (!canStartNewDrawing.value || !generatePanel.value?.resetDraft()) return
   drafting.value = true
+  versions.editReferences.value = []
   feedback.value = ''
   selectedArtwork.value = null
   await nextTick()
@@ -190,14 +192,14 @@ function uncacheJob(jobId: string) {
   writeCachedJobIds(readCachedJobIds().filter((item) => item !== jobId))
 }
 
-function upsertActiveJob(job: JobDetailResponse) {
+function upsertActiveJob(job: JobDetailResponse, references?: string[]) {
   const index = activeJobs.value.findIndex((item) => item.job_id === job.job_id)
   if (index >= 0) {
     activeJobs.value.splice(index, 1, job)
   } else {
     activeJobs.value.unshift(job)
   }
-  versions.record(job.job_id)
+  versions.record(job.job_id, null, references)
 }
 
 function clearJobTimer(jobId: string) {
@@ -364,7 +366,7 @@ async function submitJobs(options: {
     onSuccess(result) {
       jobBatches.value[result.job_id] = batchId
       const job = makeQueuedJob(result, options.promptText, options.model, options.size)
-      upsertActiveJob(job)
+      upsertActiveJob(job, options.referenceImageIds)
       cacheJob(job.job_id)
       pollJob(job.job_id)
       if (first) { selectResult(job.job_id); first = false; void scrollToResults() }
@@ -417,6 +419,16 @@ async function submitPrompt(promptText: string) {
 async function retryJob(job: JobDetailResponse) {
   if (submitting.value || versions.busy.value) return
   if (versions.history.value.parents[job.job_id]) { await versions.retryRevision(job); return }
+  const originalRefs = versions.history.value.references?.[job.job_id]
+  if (!originalRefs) {
+    const epoch = pageEpoch
+    const confirmed = await confirmAction({
+      title: '旧任务未记录参考图，是否仅用原提示词生成？',
+      description: '本次将按原模型和尺寸重新计费，不使用创作台当前选择的图片。',
+      confirmText: '仅用文字重新生成',
+    })
+    if (!confirmed || pageEpoch !== epoch || submitting.value || versions.busy.value) return
+  }
   submitting.value = true
   feedback.value = ''
   selectedModel.value = job.model
@@ -427,7 +439,7 @@ async function retryJob(job: JobDetailResponse) {
       model: job.model,
       size: job.size as ImageSize,
       batchCount: 1,
-      referenceImageIds: referenceIds.value,
+      referenceImageIds: originalRefs ?? [],
     })
   } catch (error) {
     feedback.value = error instanceof Error ? error.message : '提交失败，请稍后重试。'
@@ -517,7 +529,7 @@ onMounted(() => {
           :selected-size="selectedSize"
           :selected-batch-count="selectedBatchCount"
           :models="availableModels"
-          :max-length="meta?.prompt_max_length ?? 4000"
+          :vision-enabled="!!meta?.vision_enabled" :max-length="meta?.prompt_max_length ?? 4000"
           :submitting="submitting || versions.busy.value"
           :credits="isLoggedIn() ? (authState.user?.credits ?? 0) : null"
           @update:prompt="prompt = $event"
@@ -545,7 +557,9 @@ onMounted(() => {
         <div v-if="(!recentJobs.length || drafting) && versions.history.value.pending" class="feedback-banner" role="status">上次改图的提交结果尚未确认。<button type="button" class="ghost-button" :disabled="versions.busy.value" @click="versions.confirm">确认上次改图任务</button></div>
 
         <ArtworkModal v-if="selectedArtwork" :key="selectedArtwork.id" :item="selectedArtwork" :initial-action="artworkAction" @close="selectedArtwork = null" @updated="selectedArtwork = $event" @deleted="removeActiveJob($event.id)" />
-        <CreationVersions v-if="recentJobs.length" :jobs="recentJobs" :membership="jobBatches" :parents="versions.history.value.parents" :selected-id="versions.selectedId.value" :drafting="drafting" :can-start-new="canStartNewDrawing" :busy="submitting || versions.busy.value" :pending="!!versions.history.value.pending" :edit-model="versions.editModel.value?.label ?? ''" :edit-cost="modelCreditCost(versions.editModel.value, versions.editSize.value)" :edit-size="versions.editSize.value" :max-length="meta?.prompt_max_length ?? 4000" :canvases="versions.canvases.value"
+        <CreationVersions v-if="recentJobs.length" :jobs="recentJobs" :membership="jobBatches" :parents="versions.history.value.parents" :selected-id="versions.selectedId.value" :drafting="drafting" :can-start-new="canStartNewDrawing" :busy="submitting || versions.busy.value" :pending="!!versions.history.value.pending" :edit-model="versions.editModel.value?.label ?? ''" :edit-cost="modelCreditCost(versions.editModel.value, versions.editSize.value)" :edit-size="versions.editSize.value" :vision-enabled="!!meta?.vision_enabled" :max-length="meta?.prompt_max_length ?? 4000" :canvases="versions.canvases.value"
+          :edit-limit="versions.editModel.value?.max_reference_images ?? 0" :edit-references="versions.editReferences.value"
+          @upload="versions.addReferences" @include="versions.includeReference" @exclude="id => versions.editReferences.value = versions.editReferences.value.filter(item => item.id !== id)"
           @select="selectResult" @new="startNewDrawing" @revise="versions.revise" @confirm="versions.confirm" @canvas="versions.addToCanvas" @details="openArtwork($event)" @gallery="handleAddToGallery" @refresh="refreshJobMedia" @retry="retryJob" @dismiss="removeActiveJob" />
         <div v-if="!recentJobs.length || drafting" class="workspace-empty">
           <span class="workspace-empty-mark" aria-hidden="true"><Image :size="26" /></span>

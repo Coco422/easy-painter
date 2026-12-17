@@ -14,16 +14,18 @@ import type { ReferenceImageItem } from '@/lib/types'
 const props = defineProps<{
   open: boolean
   selectionLimit: number
+  selection?: ReferenceImageItem[]
   selectionDisabled: boolean
 }>()
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
   select: [item: ReferenceImageItem]
+  exclude: [id: string]
 }>()
 
 const {
-  selected,
+  selected: mainSelection,
   deselect,
   uploading,
   history,
@@ -36,6 +38,7 @@ const {
   loadHistory,
 } = useReferenceImages()
 
+const selected = computed(() => props.selection ?? mainSelection.value)
 const loadError = ref('')
 const hasItems = computed(() => uploading.value || history.value.length > 0)
 const referenceLimit = computed(() => authState.user?.group?.max_reference_images)
@@ -53,8 +56,8 @@ watch(
       loadError.value = error instanceof Error ? error.message : '参考图历史加载失败，请稍后重试。'
     }
   },
+  { immediate: true },
 )
-
 
 function close() {
   emit('update:open', false)
@@ -63,7 +66,10 @@ function close() {
 function handleSelect(item: ReferenceImageItem) {
   if (props.selectionDisabled || !mediaAvailable('available', item.media_expires_at, now.value)) return
   loadError.value = ''
-  if (selected.value.some((entry) => entry.id === item.id)) deselect(item.id)
+  if (selected.value.some((entry) => entry.id === item.id)) {
+    if (props.selection) emit('exclude', item.id)
+    else deselect(item.id)
+  }
   else if (selected.value.length < props.selectionLimit) emit('select', item)
   else loadError.value = `当前模型单次最多支持 ${props.selectionLimit} 张参考图，请先取消一张。`
 }
@@ -78,6 +84,7 @@ async function handleRemove(item: ReferenceImageItem) {
   loadError.value = ''
   try {
     await remove(item)
+    if (props.selection) emit('exclude', item.id)
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : '删除参考图失败，请稍后重试。'
   }

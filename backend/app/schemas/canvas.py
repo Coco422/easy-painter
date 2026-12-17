@@ -20,7 +20,7 @@ class Viewport(StrictModel):
 
 class Node(StrictModel):
     id: Id
-    type: Literal["text", "image", "generation", "group"]
+    type: Literal["text", "image", "generation", "group", "style"]
     title: str = Field(max_length=120)
     x: Coordinate
     y: Coordinate
@@ -33,6 +33,20 @@ class Node(StrictModel):
     model: str | None = Field(default=None, max_length=128)
     size: str | None = Field(default=None, max_length=32)
     count: Literal[1, 2, 4] | None = None
+    quality: Literal["default", "high"] | None = None
+    colors: list[Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]] | None = Field(default=None, min_length=7, max_length=7)
+    enhanced: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_style(self):
+        if self.type == "style":
+            if not self.colors or not self.text or not self.text.strip() or len(self.text) > 800:
+                raise ValueError("invalid style")
+            if self.enhanced and not self.assetId:
+                raise ValueError("missing style reference")
+        elif self.colors is not None or self.enhanced is not None:
+            raise ValueError("unexpected style fields")
+        return self
 
 
 class Edge(StrictModel):
@@ -48,6 +62,7 @@ class Run(StrictModel):
     prompt: str = Field(max_length=20_000)
     model: str = Field(max_length=128)
     size: str = Field(max_length=32)
+    quality: Literal["default", "high"] | None = None
     referenceIds: list[Digest] = Field(max_length=100)
     uploadedIds: list[Id] = Field(max_length=100)
     jobId: Id | None = None

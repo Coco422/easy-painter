@@ -35,6 +35,7 @@ export interface PublicMetaResponse {
   site_name: string
   registration_enabled: boolean
   email_delivery_enabled: boolean
+  vision_enabled?: boolean
   prompt_max_length: number
   polling_interval_ms: number
   example_prompts: string[]
@@ -294,6 +295,8 @@ export interface AdminHealth {
 }
 
 export interface UpstreamProvider {
+  vision_model?: string | null
+  vision_protocol?: string | null
   id: string
   name: string
   base_url: string

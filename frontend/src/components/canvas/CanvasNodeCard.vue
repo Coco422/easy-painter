@@ -1,18 +1,25 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
   ArrowRight,
+  ArrowLeft,
   GripHorizontal,
+  Download,
+  X,
   Image,
   Layers,
+  Palette,
   Sparkles,
   StickyNote,
 } from 'lucide-vue-next'
 
-import type { CanvasNode, CanvasRun } from '@/lib/canvas/model'
+import { multiImageHint, referenceLabel } from '@/lib/reference-inputs'
+import type { CanvasNode, CanvasRun, generationInputs } from '@/lib/canvas/model'
 import { canvasGenerationSizes, defaultGenerationSize, GENERATION_SIZE_OPTIONS } from '@/lib/generation-sizes'
 import { modelCreditCost } from '@/lib/model-pricing'
 import type { PublicModel } from '@/lib/types'
+import VisionTools from '@/components/VisionTools.vue'
+import type { AppliedStyle } from '@/lib/style-card'
 
 const props = defineProps<{
   node: CanvasNode
@@ -21,7 +28,10 @@ const props = defineProps<{
   run?: CanvasRun
   models: PublicModel[]
   busy: boolean
-  inputCount: number
+  visionEnabled?: boolean
+  maxLength: number
+  inputs?: ReturnType<typeof generationInputs>
+  urls: Record<string, string>
   connecting: boolean
   connectionSource: boolean
   connectionTarget: boolean
@@ -29,21 +39,45 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [event: PointerEvent]
+  activate: []
   drag: [event: PointerEvent]
+  dragImage: [event: PointerEvent]
+  preview: [id: string]
+  download: [id: string]
+  remove: []
+  disconnect: [id: string]
+  moveLeft: [index: number]
   resize: [event: PointerEvent]
   edit: []
   checkpoint: []
   generate: []
   retry: []
   derive: []
+  addStyle: [style: AppliedStyle | null]
+  enhance: [enabled: boolean]
   connect: [event: PointerEvent | MouseEvent]
   connectTarget: []
 }>()
 
+const showInputs = ref(false)
+function updatePrompt(value: string) {
+  emit('checkpoint')
+  props.node.prompt = value
+  emit('edit')
+}
 const enabledModels = computed(() => props.models.filter((m) => m.enabled))
 const model = computed(() =>
   enabledModels.value.find((m) => m.id === props.node.model),
 )
+const imageId = computed(() => props.node.assetId ?? props.run?.assetId)
+const inputCount = computed(() => props.inputs?.assets.length ?? 0)
+const inputError = computed(() => {
+  if (props.inputs?.missing) return '有参考图尚未就绪，请等待或断开连线'
+  if (!model.value || !inputCount.value) return ''
+  if (!model.value.supports_reference_image) return '当前模型不支持参考图'
+  if (inputCount.value > model.value.max_reference_images) return `超过模型上限（${model.value.max_reference_images} 张），请断开多余连线`
+  return ''
+})
 const sizes = computed(() =>
   canvasGenerationSizes(model.value?.supported_sizes),
 )
@@ -64,13 +98,19 @@ const status = computed(() =>
     : '',
 )
 
+function rename(event: MouseEvent) {
+  const input = event.target as HTMLInputElement
+  input.focus()
+  input.select()
+}
+
 function selectModel() {
   props.node.size = defaultGenerationSize(model.value?.supported_sizes)
   emit('edit')
 }
 
 function handlePromptKeydown(event: KeyboardEvent) {
-  if (!event.isComposing && !event.repeat && (event.metaKey || event.ctrlKey) && event.key === 'Enter' && !props.busy && model.value) {
+  if (!event.isComposing && !event.repeat && (event.metaKey || event.ctrlKey) && event.key === 'Enter' && !props.busy && !inputError.value && model.value) {
     event.preventDefault()
     emit('generate')
   }
@@ -108,7 +148,7 @@ function handlePromptKeydown(event: KeyboardEvent) {
                 ? Sparkles
                 : node.type === 'group'
                   ? Layers
-                  : StickyNote
+                  : node.type === 'style' ? Palette : StickyNote
           "
           :size="13"
         />
@@ -117,11 +157,19 @@ function handlePromptKeydown(event: KeyboardEvent) {
         v-model="node.title"
         aria-label="节点名称"
         maxlength="120"
-        @pointerdown.stop
+        title="拖动移动卡片，双击修改名称"
+        @pointerdown.stop="!($event.target as HTMLInputElement).matches(':focus') && emit('drag', $event)"
+        @dblclick="rename"
         @focus="emit('checkpoint')"
         @input="emit('edit')"
       />
+      <button v-if="image && imageId" class="node-icon" type="button" title="下载原图" aria-label="下载原图" @pointerdown.stop @click.stop="emit('download', imageId)">
+        <Download :size="15" />
+      </button>
       <GripHorizontal :size="15" class="drag-grip" aria-hidden="true" />
+      <button class="node-icon node-close" type="button" :title="node.type === 'group' ? '解散组，保留成员' : '移除卡片'" :aria-label="node.type === 'group' ? '解散组' : '移除卡片'" @pointerdown.stop @click.stop="emit('remove')">
+        <X :size="16" />
+      </button>
     </header>
 
     <template v-if="node.type === 'text'">
@@ -136,8 +184,19 @@ function handlePromptKeydown(event: KeyboardEvent) {
       />
     </template>
 
+    <div v-else-if="node.type === 'style'" class="style-node" @pointerdown.stop>
+      <div class="style-colors"><span v-for="(color, index) in node.colors" :key="index" :style="{ backgroundColor: color }" :title="color" /></div>
+      <p @wheel.stop>{{ node.text }}</p>
+      <button v-if="node.assetId" type="button" :aria-pressed="!!node.enhanced" :disabled="busy" @click="emit('enhance', !node.enhanced)">
+        {{ node.enhanced ? '增强 · 使用来源图' : '纯风格 · 增强需 1 张参考图' }}
+      </button>
+      <small v-else>纯风格</small>
+    </div>
     <template v-else-if="node.type === 'image'">
-      <div class="node-image" @pointerdown.stop="emit('drag', $event)">
+      <div class="node-image" :role="image ? 'button' : undefined" :tabindex="image ? 0 : undefined"
+        :title="image ? '点击放大，拖动移动' : undefined" :aria-label="image ? '放大查看 ' + node.title : undefined"
+        @pointerdown.stop="image ? emit('dragImage', $event) : emit('drag', $event)"
+        @keydown.enter.prevent="imageId && emit('preview', imageId)" @keydown.space.stop.prevent="imageId && emit('preview', imageId)">
         <img v-if="image" :src="image" :alt="node.title" draggable="false" />
         <div v-else class="node-placeholder">
           <Image :size="26" aria-hidden="true" />
@@ -145,10 +204,15 @@ function handlePromptKeydown(event: KeyboardEvent) {
           <small v-if="run?.error || run?.mediaError">{{ run.error || run.mediaError }}</small>
         </div>
       </div>
-      <div v-if="selected" class="node-actions" @pointerdown.stop>
+      <div v-if="image || selected" class="node-actions" @pointerdown.stop>
         <button v-if="image" type="button" class="node-action-primary" @click="emit('derive')">
           继续创作
           <ArrowRight :size="13" aria-hidden="true" />
+        </button>
+        <VisionTools v-if="visionEnabled && image && imageId" inspect-only canvas prompt="" :sources="['asset:' + imageId]" context=""
+          :max-length="maxLength" :limit="1" :applied="null" :disabled="busy" @update:applied="emit('addStyle', $event)" />
+        <button v-if="run && image" type="button" :aria-expanded="showInputs" @click="showInputs = !showInputs">
+          {{ showInputs ? '收起参数' : '生成参数' }}
         </button>
         <button
           v-if="
@@ -162,20 +226,49 @@ function handlePromptKeydown(event: KeyboardEvent) {
           {{ run.status === 'succeeded' ? '获取图片' : '确认任务' }}
         </button>
       </div>
+      <div v-if="run && image && showInputs" class="run-inputs" @pointerdown.stop @wheel.stop>
+        <strong>生成时使用 · {{ run.referenceIds.length ? run.referenceIds.length + ' 张参考图' : '文字生成' }}</strong>
+        <div v-if="run.referenceIds.length" class="reference-strip">
+          <button v-for="(id, index) in run.referenceIds" :key="id" class="reference-thumb" type="button"
+            :disabled="!urls[id]" :aria-label="'查看生成时的' + referenceLabel(index)" @click="emit('preview', id)">
+            <img v-if="urls[id]" :src="urls[id]" alt="" draggable="false" />
+            <span>{{ referenceLabel(index) }}</span>
+          </button>
+        </div>
+        <span>{{ run.model }} · {{ run.size }}</span>
+        <div>{{ run.prompt }}</div>
+      </div>
     </template>
 
     <template v-else-if="node.type === 'generation'">
-      <div class="node-generator" @pointerdown.stop>
-        <div class="input-summary-row">
-          <span class="input-summary">
-            {{ inputCount ? `${inputCount} 张参考图 · 按连线顺序` : '文字生成 · 可连入参考图' }}
-          </span>
-          <kbd class="shortcut-pill">⌘↵</kbd>
+      <div class="node-generator" @pointerdown.stop="emit('activate')" @focusin="emit('activate')">
+        <span v-if="inputError" class="input-summary input-error">{{ inputError }}</span>
+        <VisionTools v-if="visionEnabled" canvas :canvas-assets="Object.keys(urls).map(id => 'asset:' + id)" :prompt="node.prompt ?? ''" :sources="inputs?.assets.map(id => 'asset:' + id) ?? []"
+          :context="['画布', node.model, node.size, inputs?.text].join(' · ')" :max-length="maxLength" :limit="model?.supports_reference_image ? model.max_reference_images : 0"
+          :applied="null" :disabled="busy || !!inputError" @update:prompt="updatePrompt" @update:applied="emit('addStyle', $event)" />
+        <div v-if="inputs?.assets.length" class="reference-strip" aria-label="本次参考图" @wheel.stop>
+          <div v-for="(id, index) in inputs.assets" :key="id" class="reference-item">
+            <button class="reference-thumb" type="button"
+              :disabled="!urls[id]" :aria-label="'查看' + referenceLabel(index)" @click="emit('preview', id)">
+              <img v-if="urls[id]" :src="urls[id]" alt="" draggable="false" />
+              <span>{{ referenceLabel(index) }}</span>
+            </button>
+            <template v-if="inputs.directEdges[index]">
+              <button v-if="index > 0" class="reference-control left" type="button" :disabled="busy"
+                :aria-label="'前移' + referenceLabel(index)" title="前移一位" @click="emit('moveLeft', index)">
+                <ArrowLeft :size="13" />
+              </button>
+              <button class="reference-control right" type="button" :disabled="busy"
+                :aria-label="'断开' + referenceLabel(index)" title="断开引用，保留图片" @click="emit('disconnect', inputs.directEdges[index])">
+                <X :size="13" />
+              </button>
+            </template>
+          </div>
         </div>
         <textarea
           v-model="node.prompt"
           aria-label="生成提示词"
-          placeholder="描述画面，或说明如何修改参考图…"
+          :placeholder="inputCount > 1 ? multiImageHint : '描述画面，或说明如何修改参考图…'"
           maxlength="20000"
           @focus="emit('checkpoint')"
           @input="emit('edit')"
@@ -213,7 +306,7 @@ function handlePromptKeydown(event: KeyboardEvent) {
         <button
           type="button"
           class="canvas-primary"
-          :disabled="busy || !model"
+          :disabled="busy || !model || !!inputError"
           @click="emit('generate')"
         >
           <Sparkles :size="14" aria-hidden="true" />
@@ -286,8 +379,8 @@ header {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 11px;
+  gap: 4px;
+  padding: 0 7px;
   border-bottom: 1px solid var(--border-subtle);
   border-radius: var(--radius-md) var(--radius-md) 0 0;
   background: color-mix(in srgb, var(--bg-elevated) 55%, var(--bg-surface));
@@ -315,9 +408,71 @@ header input {
   border-radius: 4px;
   outline: none;
 }
+header input:not(:focus) { cursor: grab; }
 header input:focus {
   background: var(--bg-input);
 }
+.node-icon {
+  flex: none;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.node-icon:hover { background: var(--bg-hover); color: var(--accent-strong); }
+.node-close:hover { background: var(--error-soft); color: var(--error); }
+.node-image[role="button"] { cursor: zoom-in; }
+.reference-strip { display: flex; gap: 6px; overflow-x: auto; flex: none; scrollbar-width: thin; }
+.reference-item { position: relative; flex: none; }
+.reference-thumb {
+  display: block;
+  position: relative;
+  flex: none;
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  cursor: zoom-in;
+}
+.reference-control {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  top: 1px;
+  width: 21px;
+  height: 21px;
+  border: 0;
+  border-radius: 5px;
+  color: white;
+  background: rgb(0 0 0 / 68%);
+  cursor: pointer;
+}
+.reference-control.left { left: 1px; }
+.reference-control.right { right: 1px; }
+.reference-control:hover { background: var(--accent-strong); }
+@media (hover: hover) {
+  .reference-item:not(:hover):not(:focus-within) .reference-control { opacity: 0; }
+}
+.reference-thumb:hover { border-color: var(--accent); }
+.reference-strip img { width: 100%; height: 100%; object-fit: cover; }
+.reference-strip span {
+  position: absolute;
+  inset: auto auto 0 0;
+  padding: 1px 5px;
+  background: rgb(0 0 0 / 70%);
+  color: white;
+  font-size: 11px;
+  border-radius: 0 5px 0 0;
+}
+.input-summary.input-error { color: var(--error); }
 .drag-grip {
   opacity: 0.4;
   flex-shrink: 0;
@@ -363,6 +518,22 @@ select:focus {
   object-fit: contain;
   pointer-events: none;
 }
+.run-inputs {
+  position: absolute;
+  inset: 40px 0 0;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 12px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--bg-surface);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  user-select: text;
+  cursor: text;
+}
 .node-placeholder {
   height: 100%;
   display: flex;
@@ -384,8 +555,9 @@ select:focus {
   flex: 1;
   min-height: 0;
   flex-direction: column;
+  overflow: auto;
   padding: 12px;
-  gap: 9px;
+  gap: 8px;
   font-size: 12px;
 }
 .node-generator textarea {
@@ -394,23 +566,15 @@ select:focus {
   min-height: 60px;
   line-height: 1.6;
 }
-.input-summary-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
+.style-node { display:flex; flex-direction:column; min-height:0; padding:12px; gap:10px; flex:1; font-size:12px; }
+.style-node p { color:var(--text-secondary); overflow:auto; flex:1; overflow-wrap:anywhere; }
+.style-colors { display:flex; min-height:26px; border-radius:7px; overflow:hidden; }
+.style-colors span { flex:1; }
+.style-node button { border-radius:8px; background:var(--bg-hover); padding:6px; color:var(--accent-strong); cursor:pointer; }
+.style-node button[aria-pressed=true] { background:var(--cta-bg); color:var(--cta-text); }
 .input-summary {
   color: var(--text-muted);
   font-size: 11px;
-}
-.shortcut-pill {
-  padding: 1px 5px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-elevated);
-  color: var(--text-muted);
-  font: 500 10px/1.3 var(--font-mono);
 }
 .generator-options {
   display: grid;
@@ -473,7 +637,7 @@ select:focus {
 }
 .node-actions {
   position: absolute;
-  bottom: -44px;
+  bottom: -40px;
   left: 0;
   display: flex;
   gap: 6px;

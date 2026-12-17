@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 
+import { clipboardImages } from '@/lib/reference-inputs'
 import {
   clone,
   connect,
@@ -22,6 +23,8 @@ export interface CanvasInteractionSession {
 export interface CanvasInteractionOptions {
   session: CanvasInteractionSession
   viewport: Ref<HTMLElement | undefined>
+  onPreview: (node: CanvasNode) => void
+  previewOpen: Ref<boolean>
   onImportImages: (files: FileList | File[], position?: Point) => Promise<void>
 }
 
@@ -29,7 +32,8 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
   const { session, viewport, onImportImages } = options
   const { project, selected } = session
 
-  const panMode = ref(false)
+  const panMode = ref(true)
+  const panning = ref(false)
   const space = ref(false)
   const connecting = ref<string | null>(null)
   const connectionPoint = ref<Point | null>(null)
@@ -84,26 +88,24 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
   }
 
   function center(): Point {
-    return worldPoint(
-      { x: size.value.width / 2 - 140, y: size.value.height / 2 - 130 },
-      project.value.viewport,
-    )
+    const middle = worldPoint({ x: size.value.width / 2, y: size.value.height / 2 }, project.value.viewport)
+    return { x: middle.x - 140, y: middle.y - 130 }
   }
 
   function gesture(
     event: PointerEvent,
     move: (e: PointerEvent) => void,
-    finish = () => {},
+    finish: (released: boolean) => void = () => {},
   ) {
     cancelConnection()
     cancelGesture?.()
     const controller = new AbortController()
     const target = event.currentTarget as HTMLElement
     target.setPointerCapture?.(event.pointerId)
-    const stop = () => {
+    const stop = (released = false) => {
       controller.abort()
       cancelGesture = undefined
-      finish()
+      finish(released)
     }
     cancelGesture = stop
     window.addEventListener(
@@ -113,7 +115,7 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
       },
       { signal: controller.signal },
     )
-    window.addEventListener('pointerup', (e) => { if (e.pointerId === event.pointerId) stop() }, { signal: controller.signal })
+    window.addEventListener('pointerup', (e) => { if (e.pointerId === event.pointerId) stop(true) }, { signal: controller.signal })
     window.addEventListener('pointercancel', (e) => { if (e.pointerId === event.pointerId) stop() }, { signal: controller.signal })
   }
 
@@ -219,25 +221,32 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
 
   function pan(e: PointerEvent) {
     e.preventDefault()
-    const start = point(e)
     const old = clone(project.value.viewport)
+    let moved = false
     gesture(
       e,
       (event) => {
-        const now = point(event)
+        const dx = event.clientX - e.clientX, dy = event.clientY - e.clientY
+        if (!moved && Math.hypot(dx, dy) < 3) return
+        moved = true
         project.value.viewport = {
           ...old,
-          x: old.x + now.x - start.x,
-          y: old.y + now.y - start.y,
+          x: old.x + dx,
+          y: old.y + dy,
         }
       },
-      session.changed,
+      (released) => {
+        panning.value = false
+        if (moved) session.changed()
+        else if (released && !space.value && !e.button) selected.value = []
+      },
     )
+    panning.value = true
   }
 
-  function dragNode(node: CanvasNode, e: PointerEvent) {
+  function dragNode(node: CanvasNode, e: PointerEvent, preview = false) {
     if (e.button !== 0 && e.button !== 1) return
-    if (panMode.value || space.value || e.button === 1) {
+    if (space.value || e.button === 1) {
       pan(e)
       return
     }
@@ -246,7 +255,9 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
       return
     }
     e.preventDefault()
+    viewport.value?.focus({ preventScroll: true })
     selectNode(node, e)
+    if (!selectedSet.value.has(node.id)) return
     const ids = new Set(selected.value)
     for (const n of project.value.nodes)
       if (n.groupId && ids.has(n.groupId)) ids.add(n.id)
@@ -259,7 +270,7 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
       (event) => {
         const dx = (event.clientX - e.clientX) / project.value.viewport.scale
         const dy = (event.clientY - e.clientY) / project.value.viewport.scale
-        if (!started && Math.abs(dx) + Math.abs(dy) < 3) return
+        if (!started && Math.hypot(event.clientX - e.clientX, event.clientY - e.clientY) < 4) return
         if (!started) {
           session.checkpoint()
           started = true
@@ -272,8 +283,9 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
           }
         }
       },
-      () => {
+      (released) => {
         if (started) session.changed()
+        else if (released && preview && !e.shiftKey && !e.metaKey && !e.ctrlKey) options.onPreview(node)
       },
     )
   }
@@ -296,7 +308,7 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
         node.height = Math.min(
           2400,
           Math.max(
-            node.type === 'generation' ? 330 : 100,
+            node.type === 'generation' ? 416 : 100,
             h + (event.clientY - e.clientY) / project.value.viewport.scale,
           ),
         )
@@ -312,10 +324,11 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
     )
       return
     e.preventDefault()
+    viewport.value?.focus({ preventScroll: true })
     const start = point(e)
     const old = clone(project.value.viewport)
     const previous = e.shiftKey ? [...selected.value] : []
-    if (panMode.value || space.value || e.button === 1) {
+    if ((panMode.value && !e.shiftKey) || space.value || e.button === 1) {
       pan(e)
     } else {
       selected.value = previous
@@ -368,6 +381,16 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
     zoom(Math.exp(-e.deltaY * 0.0015), point(e))
   }
 
+  function reveal(node: CanvasNode) {
+    const v = project.value.viewport
+    const right = (node.x + node.width) * v.scale + v.x
+    const bottom = (node.y + node.height) * v.scale + v.y
+    v.x -= Math.max(0, right - size.value.width + 32)
+    v.y -= Math.max(0, bottom - size.value.height + 70)
+    v.x += Math.max(0, 72 - node.x * v.scale - v.x)
+    v.y += Math.max(0, 24 - node.y * v.scale - v.y)
+  }
+
   function fit() {
     if (!project.value.nodes.length) {
       project.value.viewport = { x: 80, y: 70, scale: 1 }
@@ -395,11 +418,12 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
     session.changed()
   }
 
-  function removeSelected() {
-    if (!selected.value.length) return
+  function remove(ids: string[]) {
+    if (!ids.length) return
+    cancelConnection()
     session.checkpoint()
-    removeNodes(project.value, selected.value)
-    selected.value = []
+    removeNodes(project.value, ids)
+    selected.value = selected.value.filter(id => !ids.includes(id))
     session.changed()
   }
 
@@ -443,7 +467,7 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
   }
 
   function keydown(e: KeyboardEvent) {
-    if (e.defaultPrevented || document.querySelector('dialog[open]')) return
+    if (options.previewOpen.value || e.defaultPrevented || document.querySelector('dialog[open]')) return
     if (e.target instanceof Element && e.target.closest('.atelier-header')) return
     if (e.key === 'Escape' && connecting.value) {
       e.preventDefault()
@@ -452,6 +476,10 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
     }
     if ((e.target as Element).closest('input,textarea,select,[contenteditable]'))
       return
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing) {
+      if (e.code === 'KeyV') panMode.value = false
+      if (e.code === 'KeyH') panMode.value = true
+    }
     if (e.code === 'Space' && !(e.target as Element).closest('button')) {
       space.value = true
       e.preventDefault()
@@ -462,7 +490,7 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
     }
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault()
-      removeSelected()
+      remove(selected.value)
     }
     if (e.key === 'Escape') {
       selected.value = []
@@ -480,11 +508,10 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
   }
 
   function paste(e: ClipboardEvent) {
-    if (document.querySelector('dialog[open]')) return
-    if ((e.target as Element).closest('input,textarea,[contenteditable]')) return
-    const files = Array.from(e.clipboardData?.files ?? []).filter((f) =>
-      f.type.startsWith('image/'),
-    )
+    if (options.previewOpen.value || e.defaultPrevented || document.querySelector('dialog[open]')) return
+    if (e.target instanceof Element && e.target.closest('input,textarea,[contenteditable]') &&
+        !e.target.closest('.node-generator')) return
+    const files = clipboardImages(e.clipboardData)
     if (files.length) {
       e.preventDefault()
       void onImportImages(files)
@@ -515,6 +542,7 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
 
   return {
     panMode,
+    panning,
     space,
     connecting,
     connectionTarget,
@@ -538,7 +566,9 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
     zoom,
     wheel,
     fit,
-    removeSelected,
+    reveal,
+    removeSelected: () => remove(selected.value),
+    removeNode: (id: string) => remove([id]),
     removeEdge,
     edgePath,
     drop,

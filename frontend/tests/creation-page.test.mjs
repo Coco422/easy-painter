@@ -1,8 +1,10 @@
+import * as styleLibrary from '../src/lib/style-card.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import * as vue from 'vue'
 import * as presets from '../src/lib/creation-presets.ts'
+import * as references from '../src/lib/reference-inputs.ts'
 import * as versions from '../src/lib/creation-versions.ts'
 import * as media from '../src/lib/media-state.ts'
 import * as batches from '../src/lib/generation-batch.ts'
@@ -48,7 +50,7 @@ function mount({ live = false, pending = null, jobAge = 60_000 } = {}) {
   const useCreationVersions = options => {
     history = vue.ref({ parents: Object.fromEntries(oldJobs.map(job => [job.job_id, null])), pending })
     retainedJobs = options.jobs
-    return { history, selectedId: vue.ref('a'), busy: vue.ref(false), storageError: vue.ref(''), canvases: vue.ref([]), editModel: vue.ref(model), editSize: vue.ref('auto'),
+    return { history, editReferences: vue.ref([]), selectedId: vue.ref('a'), busy: vue.ref(false), storageError: vue.ref(''), canvases: vue.ref([]), editModel: vue.ref(model), editSize: vue.ref('auto'),
       load: async () => { oldJobs.forEach(options.restore) },
       record: id => { history.value.parents[id] ??= null }, forget() {},
       confirm: () => { calls.confirms++ }, revise() {}, retryRevision() {}, addToCanvas() {},
@@ -61,7 +63,7 @@ function mount({ live = false, pending = null, jobAge = 60_000 } = {}) {
     '@/lib/browser-crypto': { randomId: () => `key-${++identifier}` },
     '@/lib/creation-presets': presets, '@/lib/generation-batch': batches, '@/lib/image-layout': layout, '@/lib/model-pricing': pricing,
     '@/lib/generation-sizes': generationSizes,
-    '@/lib/creation-versions': versions, '@/lib/media-state': media,
+    '@/lib/reference-inputs': references, '@/lib/creation-versions': versions, '@/lib/media-state': media,
     '@/lib/generation-quips': quipLibrary,
     '@/composables/useMediaClock': { useMediaClock: () => clock },
     '@/composables/useConfirm': { confirmAction: async () => true },
@@ -74,6 +76,9 @@ function mount({ live = false, pending = null, jobAge = 60_000 } = {}) {
   }
   const environment = { window, localStorage }
   modules['./useMediaClock'] = modules['@/composables/useMediaClock']
+  modules['@/lib/vision'] = styleLibrary
+  modules['@/components/VisionTools.vue'] = modules['./VisionTools.vue'] = { __esModule: true, default: () => vue.h('span') }
+  modules['@/composables/useAppliedStyle'] = compileModule(fs.readFileSync(new URL('../src/composables/useAppliedStyle.ts', import.meta.url), 'utf8'), modules)
   modules['@/composables/useGenerationQuips'] = compileModule(fs.readFileSync(new URL('../src/composables/useGenerationQuips.ts', import.meta.url), 'utf8'), modules)
   modules['./GenerationWaiting.vue'] = component(compileComponent(new URL('../src/components/GenerationWaiting.vue', import.meta.url), modules, environment))
   modules['@/components/GeneratePanel.vue'] = component(compileComponent(new URL('../src/components/GeneratePanel.vue', import.meta.url), modules, environment))

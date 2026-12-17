@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import { AlertCircle, ImagePlus, Sparkles, X } from 'lucide-vue-next'
 
@@ -13,7 +13,9 @@ import {
   assetIds,
   connect,
   generationInputs,
+  freePosition,
   MAX_NODES,
+  moveReferenceLeft,
   newNode,
   worldPoint,
   type CanvasNode,
@@ -21,7 +23,9 @@ import {
 } from '@/lib/canvas/model'
 import { useCanvasSession } from '@/lib/canvas/session'
 import { downloadBlob, exportProject } from '@/lib/canvas/storage'
+import { downloadObjectUrl } from '@/lib/image-download'
 import { defaultGenerationSize } from '@/lib/generation-sizes'
+import type { AppliedStyle } from '@/lib/style-card'
 
 const props = defineProps<{ initial: CanvasProject; canCloud: boolean }>()
 const router = useRouter()
@@ -42,17 +46,40 @@ const {
 const viewport = ref<HTMLElement>()
 const imageInput = ref<HTMLInputElement>()
 
-async function importImages(files: FileList | File[], position = interactions.center()) {
-  for (const [i, file] of Array.from(files).entries()) {
-    try {
+const ImageViewer = defineAsyncComponent(() => import('@/components/ImageViewer.vue'))
+const previewId = ref('')
+const previewOpen = computed(() => !!previewId.value)
+const importing = ref(false)
+
+async function download(id: string) {
+  try {
+    const item = await session.asset(id)
+    session.assertOwner()
+    downloadObjectUrl(urls.value[id], item.name.replace(/\.(png|jpe?g|webp)$/i, ''), item.blob.type)
+  } catch (error) {
+    feedback.value = (error as Error).message
+  }
+}
+
+async function importImages(files: FileList | File[], position?: { x: number; y: number }) {
+  if (importing.value) {
+    feedback.value = '正在导入图片，请稍后再试。'
+    return
+  }
+  const target = !position && selected.value.length === 1 ? nodeMap.value.get(selected.value[0]) : undefined
+  const origin = position ?? interactions.center()
+  importing.value = true
+  try {
+    for (const [i, file] of Array.from(files).entries()) {
       await session.addImage(file, file.name, {
-        x: position.x + i * 30,
-        y: position.y + i * 30,
-      })
-    } catch (e) {
-      feedback.value = (e as Error).message
-      break
+        x: origin.x + i * 310,
+        y: origin.y,
+      }, target?.type === 'generation' ? target.id : undefined)
     }
+  } catch (error) {
+    feedback.value = (error as Error).message
+  } finally {
+    importing.value = false
   }
 }
 
@@ -60,10 +87,13 @@ const interactions = useCanvasInteractions({
   session,
   viewport,
   onImportImages: importImages,
+  previewOpen,
+  onPreview: node => { previewId.value = node.assetId ?? project.value.runs.find(run => run.nodeId === node.id)?.assetId ?? '' },
 })
 
 const {
   panMode,
+  panning,
   space,
   connecting,
   connectionTarget,
@@ -88,6 +118,7 @@ const {
   wheel,
   fit,
   removeSelected,
+  removeNode,
   removeEdge,
   edgePath,
   drop,
@@ -104,13 +135,17 @@ const isSingleGroupSelected = computed(() => (
   selected.value.length === 1 && nodeMap.value.get(selected.value[0])?.type === 'group'
 ))
 
-function add(type: CanvasNode['type'], position = center()) {
+function add(type: CanvasNode['type'], position?: { x: number; y: number }) {
   if (project.value.nodes.length >= MAX_NODES) {
     feedback.value = '单张画布最多 300 个节点。'
     return
   }
   session.checkpoint()
-  const node = newNode(type, position)
+  const node = newNode(type, position ?? center())
+  if (!position) {
+    node.x -= (node.width - 280) / 2
+    node.y -= (node.height - 260) / 2
+  }
   if (type === 'generation') {
     const m = meta.value?.models.find((entry) => entry.enabled)
     node.model = m?.id ?? ''
@@ -122,12 +157,70 @@ function add(type: CanvasNode['type'], position = center()) {
   return node
 }
 
+function addStyle(node: CanvasNode, style: AppliedStyle | null) {
+  if (!style) return
+  const { card, enhanced } = style
+  const digest = card.source.startsWith('asset:') ? card.source.slice(6) : ''
+  const assetId = assetIds(project.value).find(id => id === digest)
+  if (enhanced && !assetId) {
+    feedback.value = '请先将风格来源图加入当前画布。'
+    return
+  }
+  const forGenerator = node.type === 'generation'
+  const origin = forGenerator ? { x: node.x - 350, y: node.y } : { x: node.x, y: node.y + node.height + 70 }
+  const tile = add('style', freePosition(project.value, origin, 280, 210))
+  if (!tile) return
+  Object.assign(tile, { title: card.name, colors: [...card.colors], text: card.description, enhanced, assetId })
+  if (forGenerator) connect(project.value, tile.id, node.id)
+  else interactions.reveal(tile)
+  session.changed()
+}
+
+function setEnhanced(node: CanvasNode, value: boolean) {
+  if (!node.assetId || busy.value) return
+  const copy = { ...project.value, nodes: project.value.nodes.map(n => n.id === node.id ? { ...n, enhanced: value } : n) }
+  for (const target of copy.nodes.filter(n => value && n.type === 'generation')) {
+    const model = meta.value?.models.find(m => m.id === target.model)
+    const before = generationInputs(project.value, target.id).assets.length
+    const after = generationInputs(copy, target.id).assets.length
+    if (after > before && (!model?.supports_reference_image || after > model.max_reference_images)) {
+      feedback.value = '相连生成器没有可用的参考图名额。'
+      return
+    }
+  }
+  session.checkpoint()
+  node.enhanced = value
+  session.changed()
+}
+
 function derive(node: CanvasNode) {
-  const target = add('generation', { x: node.x + node.width + 90, y: node.y })
+  const target = add('generation', freePosition(project.value, { x: node.x + node.width + 90, y: node.y }, 360, 420))
   if (target) {
+    const model = meta.value?.models.find(m => m.enabled && m.supports_reference_image)
+    if (model) {
+      target.model = model.id
+      target.size = defaultGenerationSize(model.supported_sizes)
+    }
+    interactions.reveal(target)
     connect(project.value, node.id, target.id)
     session.changed()
   }
+}
+
+async function generate(id: string) {
+  const initial = project.value.viewport
+  const outputId = await session.generate(id)
+  const output = outputId && nodeMap.value.get(outputId)
+  if (output && project.value.viewport === initial) {
+    interactions.reveal(output)
+    session.changed()
+  }
+}
+
+function moveLeft(id: string, index: number) {
+  session.checkpoint()
+  moveReferenceLeft(project.value, id, index)
+  session.changed()
 }
 
 function group() {
@@ -240,8 +333,9 @@ onBeforeRouteUpdate(leave)
     <!-- Infinite Atelier Viewport -->
     <div
       ref="viewport"
+      tabindex="-1"
       class="canvas-viewport relative flex-1 overflow-hidden select-none"
-      :class="{ 'cursor-grab': panMode || space }"
+      :class="panning ? 'cursor-grabbing' : panMode || space ? 'cursor-grab' : 'cursor-crosshair'"
       :style="{
         backgroundSize: `${24 * project.viewport.scale}px ${24 * project.viewport.scale}px`,
         backgroundPosition: `${project.viewport.x}px ${project.viewport.y}px`,
@@ -275,7 +369,8 @@ onBeforeRouteUpdate(leave)
             >
               <title>双击移除连线</title>
             </path>
-            <path :d="edgePath(edge.from, edge.to)" class="edge-line" />
+            <path :d="edgePath(edge.from, edge.to)" class="edge-line"
+              :class="{ 'edge-history': (nodeMap.get(edge.to)?.type !== 'generation' && nodeMap.get(edge.from)?.type !== 'generation') || (nodeMap.get(edge.from)?.type === 'style' && !nodeMap.get(edge.from)?.enhanced) }" />
           </g>
           <path
             v-if="previewPath"
@@ -301,18 +396,29 @@ onBeforeRouteUpdate(leave)
           "
           :run="project.runs.find((r) => r.nodeId === node.id)"
           :models="meta?.models ?? []"
-          :busy="busy"
-          :input-count="generationInputs(project, node.id).assets.length"
+          :vision-enabled="!!meta?.vision_enabled" :max-length="meta?.prompt_max_length ?? 4000"
+          :busy="busy || importing"
+          :inputs="node.type === 'generation' ? generationInputs(project, node.id) : undefined"
+          :urls="urls"
+          @preview="previewId = $event"
+          @download="download"
+          @remove="removeNode(node.id)"
+          @disconnect="removeEdge"
+          @move-left="moveLeft(node.id, $event)"
+          @drag-image="dragNode(node, $event, true)"
+          @activate="selected = [node.id]"
           @select="selectNode(node, $event)"
           @drag="dragNode(node, $event)"
           @resize="resizeNode(node, $event)"
           @checkpoint="session.checkpoint"
           @edit="session.changed"
-          @generate="session.generate(node.id)"
+          @generate="generate(node.id)"
           @retry="
             session.retry(project.runs.find((r) => r.nodeId === node.id)!)
           "
           @derive="derive(node)"
+          @add-style="addStyle(node, $event)"
+          @enhance="setEnhanced(node, $event)"
           @connect="startConnection(node, $event)"
           @connect-target="completeConnection(node)"
         />
@@ -385,6 +491,13 @@ onBeforeRouteUpdate(leave)
       />
     </div>
 
+    <ImageViewer
+      v-if="previewId && urls[previewId]"
+      :show="previewOpen"
+      :src="urls[previewId]"
+      @update:show="!$event && (previewId = '')"
+      @download="download(previewId)"
+    />
     <input
       ref="imageInput"
       type="file"
@@ -407,6 +520,7 @@ onBeforeRouteUpdate(leave)
   background-color: var(--bg-stage);
   background-image: radial-gradient(var(--stage-dot) 1.1px, transparent 1.1px);
   touch-action: none;
+  outline: none;
 }
 .canvas-edges {
   position: absolute;
@@ -427,6 +541,10 @@ onBeforeRouteUpdate(leave)
   fill: none;
   pointer-events: stroke;
   cursor: pointer;
+}
+.edge-history {
+  stroke: var(--text-secondary);
+  stroke-dasharray: 6 4;
 }
 .edge-preview {
   opacity: 1;

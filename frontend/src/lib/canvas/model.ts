@@ -1,9 +1,10 @@
 // Interaction model inspired by basketikun/infinite-canvas; see THIRD_PARTY_NOTICES.md.
 import { randomId } from '../browser-crypto.ts'
+import { styleInstruction, validColors } from '../style-card.ts'
 export type CanvasQuality = 'default' | 'high'
 export type Point = { x: number; y: number }
 export type Viewport = Point & { scale: number }
-export type NodeKind = 'text' | 'image' | 'generation' | 'group'
+export type NodeKind = 'text' | 'image' | 'generation' | 'group' | 'style'
 export interface CanvasNode extends Point {
   id: string
   type: NodeKind
@@ -18,6 +19,8 @@ export interface CanvasNode extends Point {
   size?: string
   quality?: CanvasQuality
   count?: number
+  colors?: string[]
+  enhanced?: boolean
 }
 export interface CanvasEdge {
   id: string
@@ -103,9 +106,10 @@ export function newNode(type: NodeKind, point: Point): CanvasNode {
       image: '图片',
       generation: '生成图片',
       group: '素材组',
+      style: '风格卡',
     }[type],
     width: type === 'generation' ? 360 : 280,
-    height: type === 'generation' ? 420 : type === 'text' ? 210 : 260,
+    height: type === 'generation' ? 420 : type === 'text' || type === 'style' ? 210 : 260,
     ...(type === 'text' ? { text: '' } : {}),
     ...(type === 'generation'
       ? { prompt: '', model: '', size: '1024x1024', count: 1 }
@@ -145,35 +149,64 @@ export function connect(project: CanvasProject, from: string, to: string) {
   if (!project.edges.some((e) => e.from === from && e.to === to))
     project.edges.push({ id: uid(), from, to })
 }
+// Keep a new branch or another batch from covering earlier results.
+export function freePosition(project: CanvasProject, point: Point, width: number, height: number): Point {
+  const { x } = point
+  let y = point.y
+  for (const node of project.nodes.toSorted((a, b) => a.y - b.y)) {
+    if (node.type === 'group' || node.x >= x + width || node.x + node.width <= x) continue
+    if (y + height <= node.y || y >= node.y + node.height) continue
+    y = node.y + node.height + 60
+  }
+  return { x, y }
+}
+
 export function generationInputs(project: CanvasProject, targetId: string) {
-  const nodes = project.edges
-    .filter((e) => e.to === targetId)
-    .flatMap((edge) => {
-      const node = project.nodes.find((n) => n.id === edge.from)
-      return node?.type === 'group'
-        ? project.nodes.filter((n) => n.groupId === node.id)
-        : node
-          ? [node]
-          : []
-    })
-  const assets = [
-    ...new Set(
-      nodes.flatMap((n) => {
-        const id =
-          n.assetId ?? project.runs.find((r) => r.nodeId === n.id)?.assetId
-        return id ? [id] : []
-      }),
-    ),
-  ]
-  const text = [
-    ...new Set(
-      nodes
-        .filter((n) => n.type === 'text')
-        .map((n) => n.text?.trim())
-        .filter(Boolean),
-    ),
-  ].join('\n\n')
-  return { assets, text }
+  const notes = new Set<string>()
+  const styles = new Set<CanvasNode>()
+  const assets: string[] = []
+  const edges: string[] = []
+  let missing = 0
+  let direct = true
+  for (const edge of project.edges) {
+    if (edge.to !== targetId) continue
+    const source = project.nodes.find(node => node.id === edge.from)
+    if (!source) continue
+    const members = source.type === 'group' ? project.nodes.filter(node => node.groupId === source.id) : [source]
+    for (const node of members) {
+      if (node.type === 'text' && node.text?.trim()) notes.add(node.text.trim())
+      if (node.type === 'style') styles.add(node)
+      if (node.type !== 'image') continue
+      const id = node.assetId ?? project.runs.find(run => run.nodeId === node.id)?.assetId
+      if (!id) { missing++; continue }
+      // A group edge can own several images. Never silently split a group or remove other inputs.
+      if (source.type === 'group') direct = false
+      if (assets.includes(id)) { direct = false; continue }
+      assets.push(id)
+      edges.push(edge.id)
+    }
+  }
+  // Existing image order is stable even when the style was connected first.
+  for (const style of styles) {
+    if (!style.text?.trim() || !validColors(style.colors)) { missing++; continue }
+    if (style.enhanced) {
+      if (!style.assetId) { missing++; continue }
+      if (!assets.includes(style.assetId)) assets.push(style.assetId)
+    }
+    notes.add(styleInstruction(style.text, style.colors, style.enhanced ? assets.indexOf(style.assetId!) : undefined))
+  }
+  const text = [...notes].join('\n\n')
+  return { assets, text, missing, directEdges: direct && !missing ? edges : [] }
+}
+
+export function moveReferenceLeft(project: CanvasProject, targetId: string, index: number) {
+  const { directEdges } = generationInputs(project, targetId)
+  const current = project.edges.findIndex(edge => edge.id === directEdges[index])
+  const previous = project.edges.findIndex(edge => edge.id === directEdges[index - 1])
+  if (previous < 0 || current < 0) return
+  const edge = project.edges[current]
+  project.edges[current] = project.edges[previous]
+  project.edges[previous] = edge
 }
 export function assetIds(project: CanvasProject): string[] {
   return [
@@ -231,7 +264,11 @@ export function validateProject(raw: unknown, ownerId: string): CanvasProject {
       !n ||
       !id(n.id) ||
       ids.has(n.id) ||
-      !['text', 'image', 'generation', 'group'].includes(n.type) ||
+      !['text', 'image', 'generation', 'group', 'style'].includes(n.type) ||
+      (n.type === 'style'
+        ? !validColors(n.colors) || !str(n.text, 800) || !n.text?.trim() ||
+          (n.enhanced !== undefined && typeof n.enhanced !== 'boolean') || (n.enhanced && !n.assetId)
+        : n.enhanced !== undefined || n.colors !== undefined) ||
       !str(n.title, 120) ||
       !finite(n.x, -1e7, 1e7) ||
       !finite(n.y, -1e7, 1e7) ||

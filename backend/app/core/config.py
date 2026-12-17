@@ -154,6 +154,10 @@ class Settings(BaseSettings):
     email_code_ip_rate_limit_count: int = 15
     email_code_ip_daily_limit_count: int = 50
 
+    vision_provider_id: str = ""
+    vision_model: str = ""
+    vision_protocol: str = Field(default="chat", pattern="^(chat|responses)$")
+
     upstream_base_url: str = ""
     upstream_api_key: str = ""
     upstream_timeout_seconds: int = 700

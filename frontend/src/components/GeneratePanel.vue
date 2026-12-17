@@ -5,16 +5,20 @@ import { Check, ChevronDown, History, ImagePlus, Loader2, Sparkles, X } from 'lu
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 
 import BaseDialog from '@/components/ui/BaseDialog.vue'
+import VisionTools from '@/components/VisionTools.vue'
 import { confirmAction } from '@/composables/useConfirm'
 
 const ReferenceHistoryDrawer = defineAsyncComponent(() => import('@/components/ReferenceHistoryDrawer.vue'))
 import { useReferenceImages } from '@/composables/useReferenceImages'
+import { useAppliedStyle } from '@/composables/useAppliedStyle'
+import { clipboardImages, multiImageHint, referenceLabel } from '@/lib/reference-inputs'
 import { ApiError } from '@/lib/api'
 import { resolveImageLayout } from '@/lib/image-layout'
 import { modelBaseCreditCost, modelCreditCost } from '@/lib/model-pricing'
 import { validGenerationCount } from '@/lib/generation-batch'
 import { GENERATION_SIZE_OPTIONS } from '@/lib/generation-sizes'
 import { buildCreationPrompt, creationInputError, creationLanguages, creationStyles, creationTemplates, type CreationMode } from '@/lib/creation-presets'
+import { withStyle } from '@/lib/vision'
 import type { BatchCount, ImageSize, PublicModel, ReferenceImageItem } from '@/lib/types'
 
 const props = defineProps<{
@@ -24,6 +28,7 @@ const props = defineProps<{
   selectedSize: ImageSize
   selectedBatchCount: BatchCount
   models: PublicModel[]
+  visionEnabled?: boolean
   maxLength: number
   submitting: boolean
   credits: number | null
@@ -56,11 +61,32 @@ const promptOverLimit = computed(() => promptLength.value > props.maxLength)
 const template = ref('free')
 const style = ref('auto')
 const language = ref('auto')
+const draftEpoch = ref(0)
 const submissionError = ref('')
 const presetNotice = ref('')
-const finalPrompt = computed(() => buildCreationPrompt(props.prompt, {
+const visionSources = computed(() =>
+  props.mode === 'text' ? [] : selected.value.map(item => `ref:${item.id}`),
+)
+const visionContext = computed(() => [
+  { text: '文字生图', reference: '参考生图', edit: '继续修改' }[props.mode], props.selectedSize,
+  currentTemplate.value.label, creationStyles.find(item => item.id === style.value)?.label,
+  creationLanguages.find(item => item.id === language.value)?.label,
+  appliedStyle.value?.card.name,
+].filter(Boolean).join(' · '))
+const baseFinalPrompt = computed(() => buildCreationPrompt(props.prompt, {
   mode: props.mode, template: template.value, style: style.value, language: language.value,
 }))
+const { appliedStyle, styleSyncing, styleError, missingStyle, clearStyle, handleAppliedStyleChange } = useAppliedStyle({
+  sources: () => visionSources.value,
+  limit: () => referenceLimit.value,
+  include: item => { select(item, referenceLimit.value); if (props.mode === 'text') emit('update:mode', 'reference') },
+  exclude: deselect,
+})
+const finalPrompt = computed(() =>
+  !missingStyle.value && baseFinalPrompt.value
+    ? withStyle(baseFinalPrompt.value, appliedStyle.value, visionSources.value)
+    : '',
+)
 const currentTemplate = computed(() => creationTemplates.find(item => item.id === template.value) ?? creationTemplates[0])
 const currentModelLabel = computed(() => selectedModelConfig.value?.label ?? '暂无可用模型')
 const editMode = computed(() => props.mode === 'edit')
@@ -90,9 +116,11 @@ function applyTemplate(id: string) {
   }
 }
 const promptInput = ref<HTMLTextAreaElement | null>(null)
-const isUploading = computed(() => uploading.value || uploadingBatch.value)
+const isUploading = computed(() => uploading.value || uploadingBatch.value || styleSyncing.value)
 function resetDraft() {
-  if (props.submitting || isUploading.value) return false
+  if (props.submitting || isUploading.value || styleSyncing.value) return false
+  clearStyle()
+  draftEpoch.value += 1
   template.value = 'free'
   style.value = 'auto'
   language.value = 'auto'
@@ -124,6 +152,11 @@ function openReferenceDrawer() {
 const referenceError = ref('')
 const uploadingBatch = ref(false)
 const referenceLimit = computed(() => selectedModelConfig.value?.supports_reference_image === false ? 0 : (selectedModelConfig.value?.max_reference_images ?? 5))
+const visionLimit = computed(() =>
+  props.mode === 'text' && selected.value.length > 0
+    ? Math.max(0, referenceLimit.value - selected.value.length)
+    : referenceLimit.value,
+)
 const referencesOverLimit = computed(() => props.mode !== 'text' && selected.value.length > referenceLimit.value)
 const selectedSizeOption = computed(() => sizeOptions.find((option) => option.value === props.selectedSize) ?? sizeOptions[0])
 const selectedSizeLayout = computed(() => resolveImageLayout(selectedSizeOption.value.value))
@@ -140,7 +173,7 @@ onBeforeUnmount(() => {
 })
 
 function handleSubmit() {
-  if (uploading.value || uploadingBatch.value || referencesOverLimit.value || props.submitting) return
+  if (missingStyle.value || uploading.value || uploadingBatch.value || styleSyncing.value || referencesOverLimit.value || props.submitting) return
   if (!validGenerationCount(props.selectedBatchCount)) { submissionError.value = '生成数量需为正整数。'; return }
   submissionError.value = creationInputError(props.mode, props.prompt, finalPrompt.value, selected.value.length, props.maxLength)
   if (!submissionError.value) emit('submit', finalPrompt.value)
@@ -208,9 +241,7 @@ function handlePromptKeydown(event: KeyboardEvent) {
 }
 
 function handlePaste(event: ClipboardEvent) {
-  const files = Array.from(event.clipboardData?.items ?? [])
-    .filter((item) => item.type.startsWith('image/'))
-    .map((item) => item.getAsFile()).filter((file): file is File => file !== null)
+  const files = clipboardImages(event.clipboardData)
   if (files.length) {
     event.preventDefault()
     void handleFiles(files)
@@ -294,7 +325,7 @@ function chooseSize(size: ImageSize) {
   sizePickerOpen.value = false
 }
 
-watch([() => props.prompt, () => props.mode, template, style, language, selected], () => { submissionError.value = '' })
+watch([() => props.prompt, () => props.mode, template, style, language, selected, appliedStyle], () => { submissionError.value = '' })
 
 function removePreset(id: string) {
   if (id === 'template') template.value = 'free'
@@ -324,7 +355,7 @@ function removePreset(id: string) {
           :value="prompt"
           :disabled="submitting"
           class="prompt-textarea"
-          :placeholder="editMode ? '例如：将标题改成英文，保留其他内容与布局' : '描述你想看到的画面。像和画师聊天一样写，也可以粘贴或拖入参考图。'"
+          :placeholder="mode !== 'text' && selected.length > 1 ? multiImageHint : editMode ? '例如：将标题改成英文，保留其他内容与布局' : '描述你想看到的画面。像和画师聊天一样写，也可以粘贴或拖入参考图。'"
           @keydown="handlePromptKeydown"
           @input="emit('update:prompt', ($event.target as HTMLTextAreaElement).value)"
         />
@@ -333,7 +364,7 @@ function removePreset(id: string) {
           <div v-for="(item, index) in selected" :key="item.id" class="reference-chip">
             <ProtectedImage :src="getObjectUrl(item.id) || item.thumbnail_url" :expires-at="item.media_expires_at" :alt="item.filename" />
             <span class="reference-chip-details">
-              <span class="reference-chip-name">参考图 {{ index + 1 }} · {{ item.filename }}</span>
+              <span class="reference-chip-name">{{ referenceLabel(index) }} · {{ item.filename }}</span>
               <MediaExpiry class="selected-reference-expiry" state="available" :expires-at="item.media_expires_at" />
             </span>
             <button type="button" :aria-label="`取消使用参考图 ${index + 1}`" :disabled="submitting || uploadingBatch" @click="deselect(item.id)">
@@ -347,9 +378,10 @@ function removePreset(id: string) {
           </div>
         </div>
         <p v-if="selected.length || mode !== 'text'" class="reference-count" :class="{ 'reference-error': referencesOverLimit }" aria-live="polite">
-          {{ mode === 'text' && selected.length ? `已保留 ${selected.length} 张参考图，本次不会使用` : `${selected.length} / ${referenceLimit} 张参考图，按编号顺序提交` }}{{ referencesOverLimit ? '，请移除多余图片后提交' : '' }}
+          {{ mode === 'text' && selected.length ? `已保留 ${selected.length} 张参考图，本次不会使用` : `${selected.length} / ${referenceLimit} 张参考图` }}{{ referencesOverLimit ? '，请移除多余图片后提交' : '' }}
         </p>
         <p v-if="referenceError" class="reference-error">{{ referenceError }}</p>
+        <p v-if="styleError" class="reference-error" role="alert">{{ styleError }}</p>
 
         <div class="prompt-toolbar">
           <button
@@ -374,7 +406,18 @@ function removePreset(id: string) {
             <History :size="15" />
             <span>历史</span>
           </button>
-          <span class="shortcut-hint" aria-hidden="true">⌘ ↵ 生成</span>
+          <VisionTools v-if="visionEnabled" :key="draftEpoch"
+            :prompt="prompt"
+            :sources="visionSources"
+            :context="visionContext"
+            :max-length="maxLength"
+            :limit="visionLimit"
+            :applied="appliedStyle"
+            :disabled="submitting || uploading || uploadingBatch || styleSyncing"
+            @update:prompt="emit('update:prompt', $event)"
+            @update:applied="handleAppliedStyleChange"
+          />
+
         </div>
         <input
           ref="fileInput"
@@ -529,7 +572,7 @@ function removePreset(id: string) {
         <span v-else-if="credits !== null">余额 {{ credits }} 丝</span>
         <span v-else>登录后查看余额</span>
       </div>
-      <button class="primary-button" :disabled="submitting || uploading || uploadingBatch || referencesOverLimit || !selectedModel || !validGenerationCount(selectedBatchCount)" @click="handleSubmit">
+      <button class="primary-button" :disabled="submitting || uploading || uploadingBatch || styleSyncing || missingStyle || referencesOverLimit || !selectedModel || !validGenerationCount(selectedBatchCount)" @click="handleSubmit">
         <Sparkles :size="16" aria-hidden="true" />{{ submitting ? '正在提交…' : editMode ? '生成修改版' : '开始创作' }}
       </button>
       <p class="foot-note">
@@ -634,12 +677,12 @@ function removePreset(id: string) {
 .prompt-textarea {
   display: block;
   width: 100%;
-  min-height: 132px;
+  min-height: 110px;
   padding: 13px 14px 6px;
   border: 0;
   background: transparent;
   color: var(--text-primary);
-  resize: vertical;
+  resize: none;
   outline: none;
   font: 13.5px/1.7 var(--font-body);
 }
@@ -647,8 +690,9 @@ function removePreset(id: string) {
 .prompt-toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
-  padding: 6px 10px 8px;
+  padding: 6px 8px;
   border-top: 1px solid var(--border-subtle);
 }
 .prompt-tool-button {
@@ -672,12 +716,6 @@ function removePreset(id: string) {
 }
 .prompt-tool-button:hover:not(:disabled) { background: var(--bg-hover); color: var(--accent-strong); }
 .prompt-tool-button:disabled { opacity: 0.5; cursor: not-allowed; }
-.shortcut-hint {
-  margin-left: auto;
-  font: 500 11px var(--font-mono);
-  color: var(--text-muted);
-}
-
 .reference-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 6px; }
 .reference-chip {
   display: flex;

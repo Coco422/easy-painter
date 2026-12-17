@@ -67,7 +67,7 @@ const emit = defineEmits<{
       type="button"
       class="dock-btn"
       :class="{ 'is-active': panMode }"
-      title="移动画布（按住空格）"
+      title="移动画布 (H) · 按住空格临时移动"
       aria-label="移动画布"
       :aria-pressed="panMode"
       @click="emit('update:panMode', true)"
@@ -131,7 +131,7 @@ const emit = defineEmits<{
 
   <!-- Top-Center Contextual Selection Bar -->
   <div
-    v-if="selectedCount"
+    v-if="selectedCount > 1 || isSingleGroupSelected"
     class="dock-glass absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border-strong px-3 py-1.5 text-[12px] whitespace-nowrap shadow-md"
     @pointerdown.stop
   >
@@ -156,6 +156,7 @@ const emit = defineEmits<{
     </button>
     <button
       type="button"
+      v-if="selectedCount > 1"
       class="inline-flex h-7 items-center gap-1 rounded-full px-2.5 font-medium text-error transition-colors hover:bg-error-soft"
       @click="emit('removeSelected')"
     >
@@ -187,7 +188,7 @@ const emit = defineEmits<{
     <div class="dock-glass rounded-full border border-border px-3 py-1.5 text-[11.5px] text-muted shadow-sm">
       <span class="font-mono tabular-nums">{{ nodeCount }}</span> 个节点 ·
       <span class="font-mono tabular-nums">{{ assetCount }}</span> 份素材
-      <span class="hidden md:inline"> · 空格拖动 / 滚轮缩放 / 双击连线移除</span>
+      <span class="sr-only">H 平移 / V 框选 / 滚轮缩放 / 双击断线</span>
     </div>
 
     <div

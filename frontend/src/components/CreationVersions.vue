@@ -1,15 +1,22 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { ArrowRight, GitBranch, Layers, PencilLine, Plus, Sparkles } from 'lucide-vue-next'
 import ProtectedImage from './ProtectedImage.vue'
 import MediaExpiry from './MediaExpiry.vue'
 import GenerationWaiting from './GenerationWaiting.vue'
+import VisionTools from './VisionTools.vue'
 import { useGenerationQuips } from '@/composables/useGenerationQuips'
+import { useAppliedStyle } from '@/composables/useAppliedStyle'
+import { buildCreationPrompt } from '@/lib/creation-presets'
 import { creationResultBatches, creationVersionRows, type CreationHistory } from '@/lib/creation-versions'
 import { mediaAvailable } from '@/lib/media-state'
 import { useMediaClock } from '@/composables/useMediaClock'
 import { resolveImageLayout } from '@/lib/image-layout'
-import type { JobDetailResponse } from '@/lib/types'
+import { withStyle } from '@/lib/vision'
+import type { JobDetailResponse, ReferenceImageItem } from '@/lib/types'
+import { clipboardImages, multiImageHint, referenceLabel } from '@/lib/reference-inputs'
+
+const ReferenceHistoryDrawer = defineAsyncComponent(() => import('@/components/ReferenceHistoryDrawer.vue'))
 
 const props = defineProps<{
   jobs: JobDetailResponse[]
@@ -23,12 +30,18 @@ const props = defineProps<{
   editModel: string
   editCost: number
   editSize: string
+  editLimit: number
+  editReferences: ReferenceImageItem[]
+  visionEnabled?: boolean
   maxLength: number
   canvases: { id: string; title: string }[]
 }>()
 const emit = defineEmits<{
   select: [id: string]
   revise: [instruction: string]
+  upload: [files: File[]]
+  include: [item: ReferenceImageItem]
+  exclude: [id: string]
   confirm: []
   canvas: [job: JobDetailResponse, target: string]
   details: [job: JobDetailResponse]
@@ -42,6 +55,22 @@ const now = useMediaClock()
 const quips = useGenerationQuips(computed(() => props.jobs))
 const instruction = ref('')
 const target = ref('')
+const drawer = ref(false)
+const picker = ref<HTMLInputElement>()
+const revisionError = ref('')
+function uploadFiles(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (files.length && !props.busy) emit('upload', files)
+}
+function pasteImages(event: ClipboardEvent) {
+  const files = clipboardImages(event.clipboardData)
+  if (files.length && !props.busy) {
+    event.preventDefault()
+    emit('upload', files)
+  }
+}
 const actualImageRatios = ref<Record<string, number>>({})
 const rows = computed(() => creationVersionRows(props.jobs, props.parents, props.membership))
 const batches = computed(() => creationResultBatches(rows.value).map(batch => {
@@ -67,6 +96,30 @@ const resultLabel = computed(() => !hasPeers.value && hasBranch.value && !select
 const usable = computed(() => !!selected.value && selected.value.job.status === 'succeeded' && mediaAvailable(selected.value.job.media_state ?? 'none', selected.value.job.media_expires_at, now.value))
 const statusLabel = { queued: '排队中', processing: '生成中', succeeded: '已完成', failed: '失败' }
 const showEditor = ref(false)
+const resultSources = computed(() => (selected.value ? [`job:${selected.value.job.job_id}`] : []))
+const editSources = computed(() =>
+  selected.value
+    ? [`job:${selected.value.job.job_id}`, ...props.editReferences.map(item => `ref:${item.id}`)]
+    : [],
+)
+const { appliedStyle, styleSyncing, styleError, missingStyle, clearStyle, handleAppliedStyleChange } = useAppliedStyle({
+  sources: () => editSources.value,
+  limit: () => props.editLimit,
+  include: item => emit('include', item),
+  exclude: id => emit('exclude', id),
+})
+const editContext = computed(() => ['继续修改，图一是原图', props.editSize, appliedStyle.value?.card.name].filter(Boolean).join(' · '))
+const styledInstruction = computed(() =>
+  !missingStyle.value && instruction.value.trim()
+    ? withStyle(instruction.value.trim(), appliedStyle.value, editSources.value)
+    : '',
+)
+const fullRevisionPrompt = computed(() =>
+  styledInstruction.value
+    ? buildCreationPrompt(styledInstruction.value, { mode: 'edit', template: 'free', style: 'auto', language: 'auto' })
+    : '',
+)
+const revisionOverLimit = computed(() => fullRevisionPrompt.value.length > props.maxLength)
 const batchPending = computed(() => currentBatch.value?.pending ?? 0)
 const editSuffix = computed(() => editCount.value ? ` · ${editCount.value} 次修改` : '')
 const raceLabel = computed(() => {
@@ -88,7 +141,24 @@ function rememberImageRatio(jobId: string, event: Event) {
   if (image.naturalWidth > 0 && image.naturalHeight > 0)
     actualImageRatios.value[jobId] = image.naturalWidth / image.naturalHeight
 }
-watch([() => props.selectedId, () => props.drafting], () => { showEditor.value = false; instruction.value = '' })
+function submitRevision() {
+  if (props.busy || missingStyle.value || styleSyncing.value || !instruction.value.trim() || !props.editModel || props.editReferences.length + 1 > props.editLimit) return
+  if (revisionOverLimit.value) {
+    revisionError.value = `加入风格与修改说明后的提示词超过 ${props.maxLength} 字，请缩短描述或取消风格。`
+    return
+  }
+  revisionError.value = ''
+  emit('revise', styledInstruction.value)
+}
+
+watch([() => props.selectedId, () => props.drafting], () => {
+  showEditor.value = false
+  drawer.value = false
+  instruction.value = ''
+  clearStyle()
+})
+
+watch([instruction, appliedStyle], () => { revisionError.value = '' })
 function openEditor() { showEditor.value = true }
 function billingLabel(job: JobDetailResponse) {
   const labels: Record<string, string> = { reserved: '已预扣', settled: '已结算', refunded: '已全额退回', not_charged: '未扣费' }
@@ -173,6 +243,16 @@ function stageText(job: JobDetailResponse) {
     <div v-if="selected.job.status === 'failed'" class="version-failure" role="alert"><p>{{ selected.job.error_message || '这张图片生成失败。' }}<span v-if="selected.job.billing_status === 'refunded'"> {{ selected.job.credit_cost }} 丝已全额退回余额。</span></p><div class="version-actions"><button type="button" :disabled="busy || pending" @click="emit('retry', selected.job)">重新生成</button><button type="button" :disabled="busy" @click="emit('dismiss', selected.job.job_id)">收起这张图</button></div></div>
     <div v-else class="version-actions">
       <button type="button" class="version-primary" :disabled="!usable || busy || pending" @click="openEditor"><PencilLine :size="15" />继续修改{{ selected.parentId ? ` V${selected.number}` : '' }}</button>
+      <VisionTools v-if="visionEnabled"
+        :prompt="selected.job.prompt || ''"
+        :sources="resultSources"
+        context="生成结果"
+        :max-length="maxLength"
+        :limit="1"
+        :applied="null"
+        :disabled="!usable || busy"
+        inspect-only
+      />
       <button type="button" :disabled="!usable || busy" @click="emit('details', selected.job)">详情与下载</button>
       <button type="button" :disabled="!usable || busy" @click="emit('gallery', selected.job)">加入画廊</button>
       <span class="version-actions-spacer" />
@@ -181,10 +261,44 @@ function stageText(job: JobDetailResponse) {
         <button type="button" :disabled="!usable || busy" @click="emit('canvas', selected.job, target)"><Layers :size="15" />{{ busy ? '处理中…' : '加入画布' }}</button>
       </div>
     </div>
-    <div v-if="showEditor && usable && !pending" class="version-editor">
+    <div v-if="showEditor && usable && !pending" class="version-editor" @paste="pasteImages">
       <label :for="`revision-${selected.job.job_id}`"><GitBranch :size="15" />{{ hasPeers ? `基于${selected.label}生成修改版，保留原图` : '描述修改内容，保留原图' }}</label>
-      <textarea :id="`revision-${selected.job.job_id}`" v-model="instruction" rows="3" :maxlength="maxLength" :disabled="busy" placeholder="例如：改成蓝色配色，保留现有布局和文字" />
-      <div class="version-editor-footer"><span>{{ editModel || '暂无支持改图的模型' }} · {{ editSize }} · {{ editCost }} 丝 / 次</span><button type="button" class="version-primary" :disabled="busy || !instruction.trim() || !editModel" @click="emit('revise', instruction)"><Sparkles :size="15" />{{ busy ? '正在提交…' : '生成修改版' }}</button></div>
+      <div class="edit-references">
+        <div class="edit-reference">
+          <ProtectedImage :src="selected.job.thumbnail_url || selected.job.image_url" :expires-at="selected.job.media_expires_at" alt="图一 · 原图" />
+          <span>图一 · 原图</span>
+        </div>
+        <div v-for="(item, index) in editReferences" :key="item.id" class="edit-reference">
+          <ProtectedImage :src="item.thumbnail_url || `/api/v1/reference-images/${item.id}/file`" :expires-at="item.media_expires_at" :alt="item.filename" />
+          <span>{{ referenceLabel(index + 1) }}</span>
+          <button type="button" :disabled="busy" :aria-label="'移除' + referenceLabel(index + 1)" @click="emit('exclude', item.id)">×</button>
+        </div>
+        <template v-if="editLimit > 1">
+          <button type="button" :disabled="busy || editReferences.length + 1 >= editLimit" @click="picker?.click()"><Plus :size="14" />添加参考图</button>
+          <button type="button" :disabled="busy" @click="drawer = true">参考图历史</button>
+          <input ref="picker" type="file" multiple hidden accept="image/png,image/jpeg,image/webp" @change="uploadFiles" />
+          <ReferenceHistoryDrawer v-if="drawer" v-model:open="drawer" :selection="editReferences" :selection-limit="editLimit - 1" :selection-disabled="busy" @select="emit('include', $event)" @exclude="emit('exclude', $event)" />
+        </template>
+      </div>
+      <small>{{ editReferences.length + 1 }} / {{ editLimit }} 张 · {{ editReferences.length + 1 > editLimit ? '超出当前模型上限，请移除多余图片' : editLimit > 1 ? '可粘贴图片' : '仅支持原图' }}</small>
+      <textarea :id="`revision-${selected.job.job_id}`" v-model="instruction" rows="3" :maxlength="maxLength" :disabled="busy" :placeholder="editReferences.length ? multiImageHint : '例如：改成蓝色配色，保留现有布局和文字'" />
+      <div class="version-editor-tools">
+        <VisionTools v-if="visionEnabled"
+          :prompt="instruction"
+          :sources="editSources"
+          :context="editContext"
+          :max-length="maxLength"
+          :limit="editLimit"
+          :applied="appliedStyle"
+          :disabled="busy || styleSyncing"
+          @update:prompt="instruction = $event"
+          @update:applied="handleAppliedStyleChange"
+        />
+        <span v-if="instruction.trim() || appliedStyle" class="version-editor-count" :class="{ over: revisionOverLimit }">{{ fullRevisionPrompt.length }} / {{ maxLength }}</span>
+      </div>
+      <p v-if="styleError" class="version-editor-error" role="alert">{{ styleError }}</p>
+      <p v-if="revisionError || revisionOverLimit" class="version-editor-error" role="alert">{{ revisionError || `加入风格与修改说明后的提示词超过 ${maxLength} 字，请缩短描述或取消风格。` }}</p>
+      <div class="version-editor-footer"><span>{{ editModel || '暂无支持改图的模型' }} · {{ editSize }} · {{ editCost }} 丝 / 次</span><button type="button" class="version-primary" :disabled="busy || missingStyle || styleSyncing || !instruction.trim() || !editModel || editReferences.length + 1 > editLimit || revisionOverLimit" @click="submitRevision"><Sparkles :size="15" />{{ busy ? '正在提交…' : '生成修改版' }}</button></div>
     </div>
     <div v-if="pending" class="version-pending" role="status"><p>上次改图的提交结果尚未确认。确认会复用原请求，不会创建第二个任务。</p><button type="button" :disabled="busy" @click="emit('confirm')">确认上次改图任务</button></div>
     <template v-if="hasBranch">
@@ -370,10 +484,20 @@ select { min-width: 0; max-width: 200px; height: 34px; padding: 0 10px; font-siz
 .version-failure { display: grid; gap: 10px; padding: 13px 15px; border: 1px solid color-mix(in srgb, var(--error) 30%, transparent); background: var(--error-soft); border-radius: var(--radius-md); }
 .version-failure p { margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--error); overflow-wrap: anywhere; }
 .version-editor { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--border-accent); border-radius: var(--radius-md); background: var(--accent-glow); }
+.edit-references, .edit-reference { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.edit-reference { padding: 4px 8px 4px 4px; border-radius: var(--radius-sm); background: var(--bg-surface); font-size: 12px; }
+.edit-reference :deep(.protected-image) { width: 44px; height: 44px; min-height: 0; border-radius: 5px; }
+.edit-reference button { padding: 0 5px; font-size: 18px; }
+.version-editor small { color: var(--text-secondary); }
 .version-editor > label { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 textarea { width: 100%; min-height: 84px; padding: 10px 12px; font-size: 13.5px; line-height: 1.7; resize: vertical; background: var(--bg-input); outline: none; }
 textarea:focus { border-color: var(--border-accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .version-editor-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.version-editor-tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.version-editor-count { margin-left: auto; font: 500 11.5px var(--font-mono); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.version-editor-count.over { color: var(--error); }
+.version-editor-error { margin: 0; font-size: 12px; line-height: 1.55; color: var(--error); }
+.version-actions :deep(.vt-trigger) { min-height: 34px; padding: 0 13px; font-size: 12.5px; border-radius: var(--radius-sm); color: var(--text-primary); }
 .version-pending { padding: 14px; border: 1px solid var(--border-accent); background: var(--accent-soft); border-radius: var(--radius-md); font-size: 13px; }
 .version-pending p { margin: 0 0 10px; }
 .version-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 6px; }

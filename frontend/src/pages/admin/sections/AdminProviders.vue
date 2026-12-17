@@ -39,6 +39,23 @@ const saving = ref(false)
 const revealedKeys = ref(new Set<string>())
 const modalOpen = ref(false)
 const editingId = ref<string | null>(null)
+const preset = ref('自定义')
+const presets = ['自定义', 'OpenAI', 'mckjapi', 'aabao', 'ggwk1'].map(value => ({ label: value, value }))
+function applyPreset(value: string) {
+  if (editingId.value || value === preset.value) return
+  resetForm()
+  preset.value = value
+  if (value === '自定义') return
+  form.name = value
+  const current = providers.value.find(p => p.name.toLowerCase().includes(value.toLowerCase()))
+  if (value === 'OpenAI') form.base_url = 'https://api.openai.com/v1'
+  else if (current) {
+    form.base_url = current.base_url
+    form.timeout_seconds = current.timeout_seconds
+    form.default_output_format = current.default_output_format
+    form.default_quality = current.default_quality
+  }
+}
 const formRef = ref<FormInst | null>(null)
 
 const form = reactive({
@@ -96,6 +113,7 @@ function resetForm() {
 
 function openCreate() {
   editingId.value = null
+  preset.value = '自定义'
   resetForm()
   modalOpen.value = true
 }
@@ -170,7 +188,9 @@ function maskKey(key: string) {
 }
 
 const columns = computed<DataTableColumns<UpstreamProvider>>(() => [
-  { title: '名称', key: 'name', minWidth: 130 },
+  { title: '名称', key: 'name', minWidth: 150, render: row => row.vision_model
+    ? h('div', [row.name, h('small', { style: 'display:block' }, '创作助手 · ' + row.vision_model + ' · ' + row.vision_protocol)])
+    : row.name },
   {
     title: 'API 地址',
     key: 'base_url',
@@ -251,6 +271,9 @@ onMounted(loadProviders)
 
     <NModal v-model:show="modalOpen" preset="card" :title="editingId ? '编辑上游' : '新增上游'" class="admin-form-modal" :mask-closable="!saving">
       <NForm ref="formRef" :model="form" :rules="rules" label-placement="top">
+        <NFormItem v-if="!editingId" label="渠道预设">
+          <NSelect :value="preset" :options="presets" @update:value="applyPreset" />
+        </NFormItem>
         <NFormItem label="名称" path="name"><NInput v-model:value="form.name" maxlength="128" /></NFormItem>
         <NFormItem label="API 地址" path="base_url"><NInput v-model:value="form.base_url" maxlength="512" placeholder="https://api.example.com/v1" /></NFormItem>
         <NFormItem label="API 密钥" path="api_key"><NInput v-model:value="form.api_key" type="password" show-password-on="click" maxlength="512" /></NFormItem>

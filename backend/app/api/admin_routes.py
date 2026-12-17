@@ -544,6 +544,8 @@ def admin_delete_user(
 # ---- Provider schemas ----
 
 class ProviderResponse(BaseModel):
+    vision_model: str | None = None
+    vision_protocol: str | None = None
     id: str
     name: str
     base_url: str
@@ -584,7 +586,11 @@ class UpdateProviderRequest(BaseModel):
 
 
 def _provider_response(p: UpstreamProvider) -> ProviderResponse:
+    settings = get_settings()
+    vision = p.id == settings.vision_provider_id and bool(settings.vision_model)
     return ProviderResponse(
+        vision_model=settings.vision_model if vision else None,
+        vision_protocol=settings.vision_protocol if vision else None,
         id=p.id, name=p.name, base_url=p.base_url, api_key=p.api_key,
         timeout_seconds=p.timeout_seconds, default_size=p.default_size,
         default_quality=p.default_quality, default_output_format=p.default_output_format,
@@ -702,6 +708,8 @@ def admin_delete_provider(
     provider = db.get(UpstreamProvider, provider_id)
     if not provider:
         raise HTTPException(status_code=404, detail="上游不存在。")
+    if provider_id == get_settings().vision_provider_id:
+        raise HTTPException(status_code=409, detail="该上游正在用于创作助手，请先迁移视觉渠道。")
     linked = db.scalar(select(ModelConfig).where(ModelConfig.provider_id == provider_id).limit(1))
     if linked:
         raise HTTPException(status_code=409, detail="该上游下还有关联的模型，请先删除或迁移模型。")

@@ -111,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
             path = urlsplit(self.path).path
             owner = self.owner()
             if path == '/__mock/metrics': return self.send(dict(jobs=len(JOBS), uploads=len(REFERENCES), requests=REQUESTS))
-            if path == '/api/v1/meta/public': return self.send(dict(site_name='一丝绘画站 · Mock 预览', registration_enabled=False, email_delivery_enabled=False, prompt_max_length=4000, polling_interval_ms=700, example_prompts=[], models=MODELS))
+            if path == '/api/v1/meta/public': return self.send(dict(site_name='一丝绘画站 · Mock 预览', registration_enabled=False, email_delivery_enabled=False, vision_enabled=True, prompt_max_length=4000, polling_interval_ms=700, example_prompts=[], models=MODELS))
             if path == '/api/v1/stats/public': return self.send(dict(today_images=len(JOBS), total_images=len(JOBS)))
             if path == '/api/v1/announcements': return self.send([dict(id='mock-preview', title='本地 Mock 预览', content='账号 demo / Painter123!；只生成假图，不调用真实模型，不消耗真实积分。', level='info', audience='all', enabled=True)])
             if not owner: return self.send(dict(detail='请先使用 Mock 账号登录。'), 401)
@@ -146,6 +146,22 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         with LOCK:
             path = urlsplit(self.path).path
+            if path == '/api/v1/vision':
+                if not self.owner(): return self.send(dict(detail='请先登录。'), 401)
+                length = int(self.headers.get('Content-Length', '0'))
+                if length > 16 * 1024 * 1024: return self.send(dict(detail='图片过大。'), 413)
+                mime = BytesParser(policy=default).parsebytes(b'Content-Type: ' + self.headers.get('Content-Type', '').encode() + b'\r\nMIME-Version: 1.0\r\n\r\n' + self.rfile.read(length))
+                fields = {p.get_param('name', header='content-disposition'): p.get_payload(decode=True).decode()
+                          for p in mime.iter_parts() if not p.get_filename()}
+                result = dict(prompt='', question='', name='', description='', colors=[])
+                if fields.get('action') == 'style':
+                    result.update(name='暖色版画', description='暖光，柔和的套色版画纹理。',
+                                  colors=['#ffecc9', '#eab779', '#533b32', '#fffbdd', '#f9a978', '#41737e', '#a33827'])
+                elif fields.get('action') == 'reverse':
+                    result.update(prompt='暖色调的山水画，天色渐晚。')
+                else:
+                    result.update(prompt=fields.get('prompt', '') + '，清晨的自然光，远处有轻雾。')
+                return self.send(result)
             if path == '/api/v1/reference-images':
                 owner = self.owner()
                 if not owner: return self.send(dict(detail='请先登录。'), 401)

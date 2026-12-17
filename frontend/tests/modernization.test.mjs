@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import * as vue from 'vue'
+import * as referenceInputs from '../src/lib/reference-inputs.ts'
 import * as canvas from '../src/lib/canvas/model.ts'
 import { compileComponent, compileModule, renderer, node, all, textOf } from './helpers/vue-renderer.mjs'
 
@@ -147,10 +148,11 @@ test('busy native details dialog prevents Escape from desynchronizing the DOM an
 
 test('canvas global shortcuts and image paste leave an open modal untouched', () => {
   const handlers = new Map()
-  let modalOpen = true, imports = 0, history = 0
+  let modalOpen = true, imports = 0, history = 0, interactions
+  const previewOpen = vue.ref(false)
   class Element { closest() { return false } }
   const api = compileModule(fs.readFileSync(new URL('../src/composables/useCanvasInteractions.ts', import.meta.url), 'utf8'), {
-    vue, '@/lib/canvas/model': canvas,
+    vue, '@/lib/canvas/model': canvas, '@/lib/reference-inputs': referenceInputs,
   }, {
     Element,
     document: { querySelector: () => modalOpen ? {} : null },
@@ -161,7 +163,8 @@ test('canvas global shortcuts and image paste leave an open modal untouched', ()
   const item = canvas.newNode('text', { x: 0, y: 0 })
   project.value.nodes.push(item)
   const app = renderer.createApp({ setup() {
-    api.useCanvasInteractions({
+    interactions = api.useCanvasInteractions({
+      previewOpen, onPreview() {},
       session: { project, selected: vue.ref([item.id]), checkpoint() {}, changed() {}, historyMove() { history++ } },
       viewport: vue.ref(undefined), onImportImages: async () => { imports++ },
     })
@@ -177,6 +180,18 @@ test('canvas global shortcuts and image paste leave an open modal untouched', ()
     assert.equal(history, 0)
     assert.equal(imports, 0)
     modalOpen = false
+    previewOpen.value = true
+    handlers.get('keydown')(event)
+    assert.equal(project.value.nodes.length, 1)
+    previewOpen.value = false
+    assert.equal(interactions.panMode.value, true)
+    handlers.get('keydown')({ ...event, code: 'KeyV', key: 'v' })
+    assert.equal(interactions.panMode.value, false)
+    handlers.get('keydown')({ ...event, code: 'KeyH', key: 'h' })
+    assert.equal(interactions.panMode.value, true)
+    handlers.get('paste')({ ...event, clipboardData: { items: [{ type: 'image/png', getAsFile: () => ({ type: 'image/png' }) }] } })
+    handlers.get('paste')({ ...event, clipboardData: { files: [{ type: 'text/plain' }] } })
+    assert.equal(imports, 1)
     handlers.get('keydown')(event)
     assert.equal(project.value.nodes.length, 0)
   } finally { app.unmount() }

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
+import * as canvas from '../src/lib/canvas/model.ts'
+import * as fromGeneration from '../src/lib/canvas/from-generation.ts'
 import * as presets from '../src/lib/creation-presets.ts'
 import * as versions from '../src/lib/creation-versions.ts'
 import * as media from '../src/lib/media-state.ts'
@@ -35,11 +37,19 @@ function setup({ storage = new Map(), storageFailure = false, create, upload, so
     '@/lib/browser-crypto': { randomId: () => 'stable-key' },
     '@/lib/creation-presets': presets, '@/lib/creation-versions': versions, '@/lib/media-state': media,
     '@/lib/generation-sizes': generationSizes,
-    '@/lib/canvas/model': {}, '@/lib/canvas/from-generation': {}, '@/lib/canvas/storage': { listProjects: async () => [] },
+    '@/lib/canvas/model': canvas, '@/lib/canvas/from-generation': fromGeneration,
+    '@/lib/canvas/storage': {
+      listProjects: async () => [],
+      makeAsset: async (ownerId, blob, name) => ({ id: String(calls.images.length).repeat(64), ownerId, blob, name }),
+      saveProject: async (project, assets) => {
+        calls.saved = { project: canvas.validateProject(project, 'owner'), assets }
+        return 1
+      },
+    },
   }
   const context = {
     exports: {}, require: name => { assert.ok(modules[name], name); return modules[name] },
-    File, Blob, AbortController, location: { origin: 'https://paint.test' },
+    File, Blob, AbortController, window: { innerWidth: 1280 }, location: { origin: 'https://paint.test' },
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => { if (storageFailure) throw new Error('quota'); storage.set(key, value) } },
   }
   vm.runInNewContext(compiled, context)
@@ -184,4 +194,55 @@ test('a definitive billing refusal clears pending confirmation without replacing
   assert.equal(app.selectedId.value, 'source')
   assert.equal(options.jobs.value.length, 1)
   assert.match(options.feedback.value, /402/)
+})
+
+test('multi-image edits keep the parent first across response loss, reload, confirmation and retry', async () => {
+  const first = setup({ create: async () => { throw new ApiError(503) } })
+  first.app.includeReference({ id: 'second' })
+  first.app.includeReference({ id: 'third' })
+  first.app.includeReference({ id: 'second' })
+  await first.app.revise('保留图一，参考图二和图三')
+  const ids = ['ref-source', 'second', 'third']
+  assert.deepEqual(first.calls.posts[0].request.reference_image_ids, ids)
+  const restored = setup({ storage: first.storage })
+  await restored.app.load()
+  await restored.app.confirm()
+  assert.deepEqual(restored.calls.posts[0], first.calls.posts[0])
+  assert.deepEqual(normalize(restored.app.history.value.references.child), ids)
+  restored.app.includeReference({ id: 'unrelated' })
+  await restored.app.retryRevision({ job_id: 'child', status: 'failed', model: 'm', size: 'auto', prompt: '重试' })
+  assert.deepEqual(restored.calls.posts[1].request.reference_image_ids, ids)
+})
+
+test('the parent uses one reference slot and duplicate parent content prevents submission', async () => {
+  const { app, calls, options } = setup()
+  options.models.value[0].max_reference_images = 2
+  await app.addReferences([new File([], 'b.png'), new File([], 'c.png')])
+  assert.equal(calls.uploads, 0)
+  assert.match(options.feedback.value, /上限/)
+  app.includeReference({ id: 'ref-source' })
+  await app.revise('修改')
+  assert.equal(calls.posts.length, 0)
+  assert.match(options.feedback.value, /重复/)
+})
+
+test('new canvas resolves older parents on demand and only downloads the selected branch inputs', async () => {
+  const { app, source, options, calls } = setup({
+    fetchJob: async id => ({ ...source, job_id: id, media_state: 'expired', image_url: null }),
+  })
+  const latest = { ...source, job_id: 'latest', image_url: '/files/latest', created_at: '2026-01-03' }
+  options.jobs.value.push(latest, { ...source, job_id: 'sibling', image_url: '/files/sibling', created_at: '2026-01-02' })
+  app.history.value.parents = { older: null, source: 'older', sibling: 'source', latest: 'source' }
+  app.history.value.references = { older: ['style'], source: ['older-input'], sibling: ['source-input', 'unused'], latest: ['source-input', 'style', 'detail'] }
+  await app.addToCanvas(latest, '')
+  assert.deepEqual(calls.posts, [])
+  assert.deepEqual(calls.details, ['older'])
+  assert.deepEqual(calls.images, ['/files/latest', '/api/v1/reference-images/style/file', '/files/source', '/api/v1/reference-images/detail/file'])
+  const { project, assets } = calls.saved
+  assert.equal(assets.length, 4)
+  assert.equal(project.runs.length, 0)
+  assert.equal(project.nodes.filter(node => node.type === 'generation').length, 1)
+  assert.deepEqual(canvas.generationInputs(project, project.nodes.at(-1).id).assets, ['1'.repeat(64)])
+  assert.ok(project.nodes.some(node => node.title.includes('结果不可用')))
+  assert.ok(project.nodes.some(node => node.title === 'V3 · 生成结果'))
 })

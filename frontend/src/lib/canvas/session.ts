@@ -12,6 +12,8 @@ import type { ImageSize, PublicMetaResponse } from '@/lib/types'
 import {
   assetIds,
   clone,
+  connect,
+  freePosition,
   generationInputs,
   MAX_ASSETS,
   MAX_NODES,
@@ -153,7 +155,7 @@ export function useCanvasSession(initial: CanvasProject) {
       }
     }
   }
-  async function addImage(blob: Blob, name: string, point: Point) {
+  async function addImage(blob: Blob, name: string, point: Point, targetId?: string) {
     assertOwner()
     if (project.value.nodes.length >= MAX_NODES)
       throw new Error('单张画布最多 300 个节点。')
@@ -169,9 +171,20 @@ export function useCanvasSession(initial: CanvasProject) {
     )
     bitmap.close()
     await reserveAsset(item)
+    const target = project.value.nodes.find(n => n.id === targetId && n.type === 'generation')
+    if (target) {
+      const start = { x: target.x - node.width - 80, y: target.y }
+      Object.assign(node, freePosition(project.value, start, node.width, node.height))
+    } else {
+      while (project.value.nodes.some(n => n.x === node.x && n.y === node.y)) {
+        node.x += 30
+        node.y += 30
+      }
+    }
     checkpoint()
     project.value.nodes.push(node)
-    selected.value = [node.id]
+    if (target) connect(project.value, node.id, target.id)
+    selected.value = [target?.id ?? node.id]
     changed()
     await flush()
     await loadImages()
@@ -235,6 +248,7 @@ export function useCanvasSession(initial: CanvasProject) {
         throw new Error(
           `请填写提示词，总长度不超过 ${meta.value?.prompt_max_length ?? 4000} 字。`,
         )
+      if (inputs.missing) throw new Error('参考图尚未就绪，请等待图片生成或移除对应连线。')
       if (inputs.assets.length && !config.supports_reference_image)
         throw new Error('此模型不支持参考图片。')
       if (inputs.assets.length > config.max_reference_images)
@@ -247,6 +261,8 @@ export function useCanvasSession(initial: CanvasProject) {
         project.value.runs.length + count > 1000
       )
         throw new Error('此画布已达到容量上限，请新建画布。')
+      const instruction = node.prompt
+      const size = node.size ?? 'auto'
       const uploadedIds: string[] = []
       // Never silently evict the user's reference library to make room.
       for (const id of inputs.assets) {
@@ -258,14 +274,21 @@ export function useCanvasSession(initial: CanvasProject) {
         assertOwner()
         uploadedIds.push(uploaded.id)
       }
+      const current = generationInputs(project.value, nodeId)
+      if (!project.value.nodes.includes(node) || node.prompt !== instruction || node.model !== config.id ||
+          (node.size ?? 'auto') !== size || (node.count ?? 1) !== count || current.missing || current.text !== inputs.text ||
+          current.assets.join() !== inputs.assets.join() || project.value.nodes.length + count > MAX_NODES)
+        throw new Error('生成节点或输入已变化，请核对后重新生成。')
       checkpoint()
       const runs: CanvasRun[] = []
+      const previousCount = project.value.runs.filter(run => run.sourceId === node.id).length
       for (let i = 0; i < count; i++) {
         const output = newNode('image', {
           x: node.x + node.width + 90,
           y: node.y + i * 300,
         })
-        output.title = `生成结果 ${i + 1}`
+        Object.assign(output, freePosition(project.value, output, output.width, output.height))
+        output.title = `生成结果 ${previousCount + i + 1}`
         project.value.nodes.push(output)
         project.value.edges.push({ id: uid(), from: node.id, to: output.id })
         const run: CanvasRun = {
@@ -274,7 +297,7 @@ export function useCanvasSession(initial: CanvasProject) {
           sourceId: node.id,
           prompt,
           model: config.id,
-          size: node.size ?? 'auto',
+          size,
           referenceIds: inputs.assets,
           uploadedIds,
           status: 'preparing',
@@ -285,6 +308,7 @@ export function useCanvasSession(initial: CanvasProject) {
       changed()
       await flush()
       for (const run of runs) await submitRun(run)
+      return runs[0]?.nodeId
     } catch (e) {
       feedback.value = (e as Error).message
     } finally {
@@ -497,6 +521,7 @@ export function useCanvasSession(initial: CanvasProject) {
     canUndo,
     canRedo,
     pendingAssets,
+    asset,
     assertOwner,
     checkpoint,
     changed,

@@ -197,6 +197,7 @@ def get_public_meta(
         site_name=settings.site_name,
         registration_enabled=settings.registration_enabled,
         email_delivery_enabled=settings.smtp_configured,
+        vision_enabled=bool(settings.vision_provider_id and settings.vision_model),
         prompt_max_length=settings.prompt_max_length,
         polling_interval_ms=settings.polling_interval_ms,
         example_prompts=settings.example_prompts,
