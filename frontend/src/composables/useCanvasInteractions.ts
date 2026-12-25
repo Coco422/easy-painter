@@ -456,14 +456,20 @@ export function useCanvasInteractions(options: CanvasInteractionOptions) {
     return source && end ? connectionPath(source, end) : ''
   })
 
-  function drop(e: DragEvent) {
-    e.preventDefault()
-    if (e.dataTransfer?.files.length) {
-      void onImportImages(
-        e.dataTransfer.files,
-        worldPoint(point(e), project.value.viewport),
-      )
+  function drop(files: File[], event: DragEvent) {
+    const rect = viewport.value?.getBoundingClientRect()
+    if (!rect || event.clientX < rect.left || event.clientX >= rect.right ||
+        event.clientY < rect.top || event.clientY >= rect.bottom) {
+      void onImportImages(files, center())
+      return
     }
+    // Keep the first card visible even when the file lands on the far edge.
+    const view = project.value.viewport
+    const position = worldPoint({
+      x: Math.min(event.clientX - rect.left, Math.max(0, rect.width - 280 * view.scale)),
+      y: Math.min(event.clientY - rect.top, Math.max(0, rect.height - 260 * view.scale)),
+    }, view)
+    void onImportImages(files, position)
   }
 
   function keydown(e: KeyboardEvent) {

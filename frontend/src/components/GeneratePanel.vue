@@ -4,6 +4,7 @@ import MediaExpiry from '@/components/MediaExpiry.vue'
 import { Check, ChevronDown, History, ImagePlus, Loader2, Sparkles, X } from 'lucide-vue-next'
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 
+import ImageDropZone from '@/components/ui/ImageDropZone.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import VisionTools from '@/components/VisionTools.vue'
 import { confirmAction } from '@/composables/useConfirm'
@@ -140,7 +141,6 @@ const sizeOptions = GENERATION_SIZE_OPTIONS
 const batchOptions: BatchCount[] = [1, 2, 4]
 
 const fileInput = ref<HTMLInputElement | null>(null)
-const isDragging = ref(false)
 const drawerOpen = ref(false)
 const drawerMounted = ref(false)
 const sizePickerOpen = ref(false)
@@ -217,7 +217,11 @@ async function handleUpload(file: File) {
 
 async function handleFiles(files: File[]) {
   if (!files.length) return
-  if (uploadingBatch.value || uploading.value || props.submitting) return
+  if (isUploading.value || props.submitting) return
+  if (!referenceLimit.value) {
+    referenceError.value = '当前模型不支持参考图，请先切换模型。'
+    return
+  }
   if (selected.value.length + files.length > referenceLimit.value) {
     referenceError.value = `当前模型单次最多支持 ${referenceLimit.value} 张参考图，已选 ${selected.value.length} 张。`
     return
@@ -246,21 +250,6 @@ function handlePaste(event: ClipboardEvent) {
     event.preventDefault()
     void handleFiles(files)
   }
-}
-
-function handleDragOver() {
-  isDragging.value = true
-}
-
-function handleDragLeave(event: DragEvent) {
-  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
-    isDragging.value = false
-  }
-}
-
-function handleDrop(event: DragEvent) {
-  isDragging.value = false
-  void handleFiles(clipboardImages(event.dataTransfer))
 }
 
 function handleReferenceFileChange(event: Event) {
@@ -336,6 +325,7 @@ function removePreset(id: string) {
 
 <template>
   <div class="generate-panel" id="create">
+    <ImageDropZone label="松开即可添加参考图" :busy="isUploading || submitting" @files="handleFiles" />
     <div class="composer-section">
       <div class="composer-head">
         <label for="creation-prompt" class="composer-title">{{ editMode ? '修改要求' : '画面描述' }}</label>
@@ -343,11 +333,8 @@ function removePreset(id: string) {
       </div>
       <div
         class="prompt-card"
-        :class="{ dragging: isDragging, 'is-submitting': submitting }"
+        :class="{ 'is-submitting': submitting }"
         @paste="handlePaste"
-        @dragover.prevent="handleDragOver"
-        @dragleave="handleDragLeave"
-        @drop.prevent="handleDrop"
       >
         <textarea
           ref="promptInput"
@@ -380,7 +367,7 @@ function removePreset(id: string) {
         <p v-if="selected.length || mode !== 'text'" class="reference-count" :class="{ 'reference-error': referencesOverLimit }" aria-live="polite">
           {{ mode === 'text' && selected.length ? `已保留 ${selected.length} 张参考图，本次不会使用` : `${selected.length} / ${referenceLimit} 张参考图` }}{{ referencesOverLimit ? '，请移除多余图片后提交' : '' }}
         </p>
-        <p v-if="referenceError" class="reference-error">{{ referenceError }}</p>
+        <p v-if="referenceError" role="alert" class="reference-error">{{ referenceError }}</p>
         <p v-if="styleError" class="reference-error" role="alert">{{ styleError }}</p>
 
         <div class="prompt-toolbar">
@@ -668,10 +655,6 @@ function removePreset(id: string) {
 .prompt-card:focus-within {
   border-color: var(--border-accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.prompt-card.dragging {
-  border-color: var(--accent);
-  background: var(--accent-glow);
 }
 .prompt-card.is-submitting { opacity: 0.72; }
 .prompt-textarea {

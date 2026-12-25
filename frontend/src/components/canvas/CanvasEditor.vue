@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import { AlertCircle, ImagePlus, Sparkles, X } from 'lucide-vue-next'
 
+import ImageDropZone from '@/components/ui/ImageDropZone.vue'
 import CanvasFloatingTools from './CanvasFloatingTools.vue'
 import CanvasNodeCard from './CanvasNodeCard.vue'
 import CanvasTopBar from './CanvasTopBar.vue'
@@ -70,14 +71,20 @@ async function importImages(files: FileList | File[], position?: { x: number; y:
   }
   const target = !position && selected.value.length === 1 ? nodeMap.value.get(selected.value[0]) : undefined
   const origin = position ?? interactions.center()
+  const view = project.value.viewport
+  const right = ((viewport.value?.clientWidth ?? 0) - view.x) / view.scale
+  let x = origin.x, y = origin.y, rowBottom = y
   importing.value = true
   try {
-    for (const [i, file] of Array.from(files).entries()) {
+    for (const file of Array.from(files)) {
       const prepared = await prepareImageFile(file, MAX_IMAGE_BYTES)
-      await session.addImage(prepared, prepared.name, {
-        x: origin.x + i * 310,
-        y: origin.y,
-      }, target?.type === 'generation' ? target.id : undefined)
+      const node = await session.addImage(prepared, prepared.name, { x, y }, target?.type === 'generation' ? target.id : undefined)
+      rowBottom = Math.max(rowBottom, node.y + node.height)
+      x = node.x + node.width + 30
+      if (x + node.width > right) {
+        x = origin.x
+        y = rowBottom + 30
+      }
     }
   } catch (error) {
     feedback.value = (error as Error).message
@@ -282,9 +289,10 @@ onBeforeRouteUpdate(leave)
 
 <template>
   <section class="canvas-editor flex h-[calc(100dvh-100px)] min-h-[560px] flex-col overflow-hidden rounded-xl border border-border-strong bg-surface shadow-md">
+    <ImageDropZone label="松开即可添加图片到画布" :busy="importing" @files="drop" />
     <CanvasTopBar
       :title="project.title"
-      :save-state="saveState"
+      :save-state="importing ? '正在导入图片…' : saveState"
       :cloud-state="cloudState"
       :can-cloud="canCloud"
       :cloud-enabled="Boolean(project.cloudEnabled)"
@@ -346,8 +354,6 @@ onBeforeRouteUpdate(leave)
       @pointerdown="background"
       @pointermove="updateConnection"
       @wheel="wheel"
-      @dragover.prevent
-      @drop="drop"
       @dblclick="
         (e) => {
           if (e.target === viewport)

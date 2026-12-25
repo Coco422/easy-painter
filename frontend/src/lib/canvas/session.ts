@@ -188,6 +188,7 @@ export function useCanvasSession(initial: CanvasProject) {
     changed()
     await flush()
     await loadImages()
+    return node
   }
   async function submitRun(run: CanvasRun) {
     assertOwner()

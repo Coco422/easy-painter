@@ -146,9 +146,13 @@ test('busy native details dialog prevents Escape from desynchronizing the DOM an
   } finally { view.app.unmount() }
 })
 
-test('canvas global shortcuts and image paste leave an open modal untouched', () => {
+test('canvas respects modals and maps page drops to the zoomed viewport', () => {
   const handlers = new Map()
-  let modalOpen = true, imports = 0, history = 0, interactions
+  let modalOpen = true, history = 0, interactions
+  const imports = []
+  const viewport = vue.ref({ getBoundingClientRect: () => ({
+    left: 20, top: 100, right: 1020, bottom: 800, width: 1000, height: 700,
+  }) })
   const previewOpen = vue.ref(false)
   class Element { closest() { return false } }
   const api = compileModule(fs.readFileSync(new URL('../src/composables/useCanvasInteractions.ts', import.meta.url), 'utf8'), {
@@ -166,7 +170,7 @@ test('canvas global shortcuts and image paste leave an open modal untouched', ()
     interactions = api.useCanvasInteractions({
       previewOpen, onPreview() {},
       session: { project, selected: vue.ref([item.id]), checkpoint() {}, changed() {}, historyMove() { history++ } },
-      viewport: vue.ref(undefined), onImportImages: async () => { imports++ },
+      viewport, onImportImages: async (files, position) => { imports.push({ files, position }) },
     })
     return () => vue.h('div')
   } })
@@ -178,7 +182,7 @@ test('canvas global shortcuts and image paste leave an open modal untouched', ()
     handlers.get('paste')({ ...event, clipboardData: { files: [{ type: 'image/png' }] } })
     assert.equal(project.value.nodes.length, 1)
     assert.equal(history, 0)
-    assert.equal(imports, 0)
+    assert.equal(imports.length, 0)
     modalOpen = false
     previewOpen.value = true
     handlers.get('keydown')(event)
@@ -191,7 +195,15 @@ test('canvas global shortcuts and image paste leave an open modal untouched', ()
     assert.equal(interactions.panMode.value, true)
     handlers.get('paste')({ ...event, clipboardData: { items: [{ type: 'image/png', getAsFile: () => ({ type: 'image/png' }) }] } })
     handlers.get('paste')({ ...event, clipboardData: { files: [{ type: 'text/plain' }] } })
-    assert.equal(imports, 1)
+    assert.equal(imports.length, 1)
+    project.value.viewport = { x: 80, y: 50, scale: 2 }
+    const files = [new File([], 'drop.heic')]
+    interactions.drop(files, { clientX: 300, clientY: 250 })
+    assert.deepEqual(imports[1], { files, position: { x: 100, y: 50 } })
+    interactions.drop(files, { clientX: 1019, clientY: 799 })
+    assert.deepEqual(imports[2].position, { x: 180, y: 65 })
+    interactions.drop(files, { clientX: 300, clientY: 20 })
+    assert.deepEqual(imports[3].position, interactions.center())
     handlers.get('keydown')(event)
     assert.equal(project.value.nodes.length, 0)
   } finally { app.unmount() }

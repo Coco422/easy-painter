@@ -70,6 +70,7 @@ function mount({ live = false, pending = null, jobAge = 60_000 } = {}) {
     '@/composables/useReferenceImages': { useReferenceImages: () => ({ selected: selectedReferences, uploading, getObjectUrl: () => '', releaseObjectUrls() {}, clearSelected: () => { selectedReferences.value = [] }, deselect() {} }) },
     '@/composables/useCreationVersions': { useCreationVersions },
     './ProtectedImage.vue': image, '@/components/ProtectedImage.vue': image, './MediaExpiry.vue': expiry, '@/components/MediaExpiry.vue': expiry,
+    '@/components/ui/ImageDropZone.vue': component(() => null),
     '@/components/ui/BaseDialog.vue': component({ props: ['open'], setup: (props, { slots }) => () => props.open ? vue.h('dialog', null, slots.default?.()) : null }),
     '@/components/ReferenceHistoryDrawer.vue': component(() => vue.h('div')),
     '@/components/ArtworkModal.vue': component(() => vue.h('div')), '@/lib/artworks': {},
