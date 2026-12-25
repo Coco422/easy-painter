@@ -20,17 +20,25 @@ function blocked() {
   return !!document.querySelector('dialog[open], [aria-modal="true"], .n-image-preview-container')
 }
 
+function hasFiles(data: DataTransfer | null): data is DataTransfer {
+  if (!data) return false
+  return data.types.includes('Files') || data.files.length > 0 ||
+    Array.from(data.items ?? []).some(item => item.kind === 'file')
+}
+
 function drag(event: DragEvent) {
-  // The browser hides the FileList until drop, but exposes the Files type.
   const data = event.dataTransfer
-  if (!data?.types.includes('Files')) return
+  if (!hasFiles(data)) return
   event.preventDefault()
   if (event.type === 'dragenter') depth++
   // A cancelled OS drag can stop sending dragover without a final leave or end.
   window.clearTimeout(idleTimer)
   idleTimer = window.setTimeout(reset, 1200)
   active.value = !blocked()
-  data.dropEffect = active.value ? 'copy' : 'none'
+  // Edge cancels the drop when the requested effect is disallowed by the source.
+  // Prefer copy when available, otherwise retain the browser's negotiated effect.
+  if (!active.value) data.dropEffect = 'none'
+  else if (data.effectAllowed === 'all' || data.effectAllowed?.startsWith('copy')) data.dropEffect = 'copy'
 }
 
 function leave() {
@@ -40,7 +48,7 @@ function leave() {
 function drop(event: DragEvent) {
   reset()
   const data = event.dataTransfer
-  if (!data || (!data.types.includes('Files') && !data.files.length)) return
+  if (!hasFiles(data)) return
   event.preventDefault()
   if (blocked()) return
   if (props.busy) {

@@ -21,7 +21,7 @@ const expiry = component(() => vue.h('span'))
 class ApiError extends Error {}
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await vue.nextTick() }
 
-function mount({ live = false, pending = null, jobAge = 60_000 } = {}) {
+function mount({ live = false, pending = null, jobAge = 60_000, referenceApi = null } = {}) {
   const clock = vue.ref(Date.now())
   const selectedReferences = vue.ref([{ id: 'old-reference', filename: '旧海报.png' }])
   const uploading = vue.ref(false)
@@ -76,6 +76,13 @@ function mount({ live = false, pending = null, jobAge = 60_000 } = {}) {
     '@/components/ArtworkModal.vue': component(() => vue.h('div')), '@/lib/artworks': {},
   }
   const environment = { window, localStorage }
+  if (referenceApi) {
+    modules['@/composables/useReferenceImages'] = compileModule(
+      fs.readFileSync(new URL('../src/composables/useReferenceImages.ts', import.meta.url), 'utf8'),
+      { ...modules, '@/lib/api': referenceApi, '@/lib/image-import': { prepareImageFile: async file => file } },
+      { URL },
+    )
+  }
   modules['./useMediaClock'] = modules['@/composables/useMediaClock']
   modules['@/lib/vision'] = styleLibrary
   modules['@/components/VisionTools.vue'] = modules['./VisionTools.vue'] = { __esModule: true, default: () => vue.h('span') }
@@ -197,6 +204,35 @@ test('a previous batch finishing cannot replace the new drawing or clear its new
     assert.match(textOf(view.find('feedback-banner')[0]), /之前的绘图已生成/)
     assert.equal(view.calls.posts.length, 0)
   } finally { view.app.unmount() }
+})
+
+test('a pending photo has thumbnail dimensions and hands off to one chip before history finishes', async () => {
+  const upload = Promise.withResolvers()
+  const history = Promise.withResolvers()
+  const view = mount({ referenceApi: {
+    uploadReferenceImage: () => upload.promise,
+    fetchReferenceImages: () => history.promise,
+  } })
+  try {
+    await flush()
+    const file = new File(['photo'], 'portrait.jpg', { type: 'image/jpeg' })
+    view.find('prompt-card')[0].props.onPaste({ clipboardData: { files: [file] }, preventDefault() {} })
+    await flush()
+    const pending = view.find('uploading')[0]
+    const preview = all(pending).find(item => item.tag === 'img')
+    assert.equal(Number(preview.props.width), 32)
+    assert.equal(Number(preview.props.height), 32)
+    assert.match(textOf(pending), /上传中/)
+    upload.resolve({ id: 'portrait', filename: file.name, media_expires_at: null })
+    await flush()
+    assert.equal(view.find('uploading').length, 0)
+    assert.equal(view.find('reference-chip').length, 1)
+    assert.match(textOf(view.find('reference-chip')[0]), /图一 · portrait.jpg/)
+  } finally {
+    history.resolve({ items: [], page: 1, total: 0 })
+    await flush()
+    view.app.unmount()
+  }
 })
 
 test('uploading blocks reset, and a new draft never erases an unknown revision request', async () => {

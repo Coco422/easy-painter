@@ -25,17 +25,28 @@ test('workspace receives external files once, ignores text and cleans up after l
     label: '松开添加', busy: busy.value, onFiles: files => received.push(files),
   }) })
   app.mount(node('root'))
-  async function send(type, files = [], types = ['Files']) {
+  async function send(type, dataTransfer = {}) {
+    dataTransfer.files ??= []
+    dataTransfer.types ??= ['Files']
     let prevented = false
-    events.get(type)({ type, dataTransfer: { types, files }, preventDefault: () => { prevented = true } })
+    events.get(type)({ type, dataTransfer, preventDefault: () => { prevented = true } })
     await vue.nextTick()
     return prevented
   }
   const a = new File([], 'photo.HEIC'), b = new File([], 'photo.png', { type: 'image/png' })
   const text = new File([], 'notes.txt', { type: 'text/plain' })
   try {
-    assert.equal(await send('dragover', [], ['text/plain']), false)
-    assert.equal(await send('drop', [], ['text/plain']), false)
+    assert.equal(await send('dragover', { types: ['text/plain'] }), false)
+    assert.equal(await send('drop', { types: ['text/plain'] }), false)
+    for (const [effectAllowed, dropEffect, expected] of [
+      ['link', 'link', 'link'], ['move', 'move', 'move'], ['linkMove', 'move', 'move'],
+      ['copyMove', 'move', 'copy'], ['all', 'copy', 'copy'],
+    ]) {
+      const transfer = { effectAllowed, dropEffect }
+      await send('dragover', transfer)
+      assert.equal(transfer.dropEffect, expected, effectAllowed)
+    }
+    await send('dragend')
     assert.equal(await send('dragenter'), true)
     await send('dragenter')
     await send('dragleave')
@@ -48,22 +59,29 @@ test('workspace receives external files once, ignores text and cleans up after l
     assert.equal(textOf(teleportTarget), '', 'a cancelled OS drag may have no dragleave event')
     await send('dragover')
     const files = [a, text, b]
-    assert.equal(await send('drop', files), true)
+    assert.equal(await send('drop', { files }), true)
     files.length = 0
     assert.deepEqual(received, [[a, b]])
     assert.equal(textOf(teleportTarget), '')
-    assert.equal(await send('drop', [text]), true)
+    assert.equal(await send('drop', { files: [text] }), true)
     assert.match(warnings.at(-1), /图片/)
     modal = true
     assert.equal(await send('dragover'), true)
     assert.equal(textOf(teleportTarget), '')
-    assert.equal(await send('drop', [a]), true)
+    assert.equal(await send('drop', { files: [a] }), true)
     modal = false
     busy.value = true
     await vue.nextTick()
-    await send('drop', [a])
+    await send('drop', { files: [a] })
     assert.match(warnings.at(-1), /稍后/)
     assert.equal(received.length, 1)
+    busy.value = false
+    await vue.nextTick()
+    const itemsOnly = { files: [], types: [], items: [{ kind: 'file', getAsFile: () => a }] }
+    assert.equal(await send('dragover', itemsOnly), true)
+    assert.match(textOf(teleportTarget), /松开添加/)
+    assert.equal(await send('drop', itemsOnly), true)
+    assert.deepEqual(received[1], [a])
     await send('dragenter')
     await send('blur')
     assert.equal(textOf(teleportTarget), '')

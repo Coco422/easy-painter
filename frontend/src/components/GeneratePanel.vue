@@ -358,10 +358,14 @@ function removePreset(id: string) {
               <X :size="14" />
             </button>
           </div>
-          <div v-if="uploading" class="reference-chip uploading">
-            <img v-if="pendingPreviewUrl" :src="pendingPreviewUrl" :alt="pendingFilename" />
-            <span class="reference-chip-name">{{ pendingFilename }}</span>
-            <Loader2 :size="16" class="reference-chip-spinner" />
+          <div v-if="uploading" class="reference-chip uploading" role="status">
+            <img v-if="pendingPreviewUrl" :src="pendingPreviewUrl" alt="" width="32" height="32" />
+            <ImagePlus v-else :size="32" aria-hidden="true" />
+            <span class="reference-chip-details">
+              <span class="reference-chip-name">{{ pendingFilename }}</span>
+              <span class="reference-chip-status">{{ pendingPreviewUrl ? '上传中…' : '处理图片中…' }}</span>
+            </span>
+            <Loader2 :size="16" class="reference-chip-spinner" aria-hidden="true" />
           </div>
         </div>
         <p v-if="selected.length || mode !== 'text'" class="reference-count" :class="{ 'reference-error': referencesOverLimit }" aria-live="polite">
@@ -711,10 +715,12 @@ function removePreset(id: string) {
   background: var(--bg-surface);
 }
 .reference-chip > button { border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; padding: 2px; }
-.reference-chip :deep(.protected-image) { width: 32px; height: 32px; min-height: 0; flex: 0 0 32px; border-radius: 5px; }
+.reference-chip > img,
+.reference-chip :deep(.protected-image) { width: 32px; height: 32px; min-height: 0; flex: 0 0 32px; border-radius: 5px; object-fit: contain; }
 .reference-chip :deep(.image-placeholder) { min-height: 0; padding: 2px; font-size: 9px; }
 .reference-chip-details { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .reference-chip-name { font-size: 11.5px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reference-chip-status { color: var(--text-secondary); font-size: 10px; line-height: 1.6; }
 .selected-reference-expiry { font-size: 10px; white-space: normal; }
 .reference-count { margin: 0 12px 6px; font-size: 11.5px; color: var(--text-muted); }
 .reference-error { margin: 0 12px 8px; color: var(--error); font-size: 12px; line-height: 1.6; }

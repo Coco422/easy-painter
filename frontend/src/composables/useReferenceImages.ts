@@ -53,11 +53,12 @@ async function uploadAndSelect(file: File, confirmEvictOldest: boolean, limit: n
   }
   uploading.value = true
   pendingFilename.value = file.name
+  let item: ReferenceImageItem
   try {
     const prepared = await prepareImageFile(file)
     if (ownerToken !== authState.sessionId) throw new Error('登录状态已变化，请重新选择参考图。')
     pendingPreviewUrl.value = URL.createObjectURL(prepared)
-    const item = await uploadReferenceImage(prepared, confirmEvictOldest)
+    item = await uploadReferenceImage(prepared, confirmEvictOldest)
     if (ownerToken !== authState.sessionId) throw new Error('登录状态已变化，请重新选择参考图。')
     for (const id of item.evicted_image_ids ?? []) {
       deselect(id)
@@ -73,8 +74,6 @@ async function uploadAndSelect(file: File, confirmEvictOldest: boolean, limit: n
     select(item, limit)
     const evictedIds = new Set(item.evicted_image_ids ?? [])
     history.value = [item, ...history.value.filter((entry) => entry.id !== item.id && !evictedIds.has(entry.id))]
-    await loadHistory().catch(() => undefined)
-    return item
   } finally {
     if (pendingPreviewUrl.value) {
       URL.revokeObjectURL(pendingPreviewUrl.value)
@@ -83,6 +82,9 @@ async function uploadAndSelect(file: File, confirmEvictOldest: boolean, limit: n
     pendingFilename.value = ''
     uploading.value = false
   }
+  // The selected chip already owns the preview while history is refreshing.
+  await loadHistory().catch(() => undefined)
+  return item
 }
 
 function select(item: ReferenceImageItem, limit: number) {
