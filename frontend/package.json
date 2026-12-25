@@ -1,6 +1,6 @@
 {
   "name": "easy-painter-frontend",
-  "version": "0.26.0",
+  "version": "0.26.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,14 +12,17 @@
   },
   "dependencies": {
     "@noble/hashes": "2.4.0",
+    "libheif-js": "1.23.7",
     "lucide-vue-next": "^1.0.0",
     "naive-ui": "^2.44.1",
+    "utif": "3.1.0",
     "vue": "^3.5.13",
     "vue-router": "^4.6.4"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^22.15.29",
+    "@types/utif": "3.0.6",
     "@vitejs/plugin-vue": "^5.2.3",
     "@vue/tsconfig": "^0.7.0",
     "tailwindcss": "^4.3.5",

@@ -3,6 +3,7 @@ import { useRouter } from 'vue-router'
 import { ApiError, createJob, fetchJob, uploadReferenceImage } from '@/lib/api'
 import { fetchArtworkPage } from '@/lib/artworks'
 import { authState, fetchImageFile, fetchCurrentUser } from '@/lib/auth'
+import { prepareImageFile } from '@/lib/image-import'
 import { randomId } from '@/lib/browser-crypto'
 import { buildCreationPrompt } from '@/lib/creation-presets'
 import { creationHistoryKey, creationVersionRows, emptyCreationHistory, isRecentCreationJob, MAX_CREATION_VERSIONS, parseCreationHistory, RECENT_CREATION_WINDOW_MS, versionPath } from '@/lib/creation-versions'
@@ -187,7 +188,10 @@ export function useCreationVersions(options: {
       if (editReferences.value.length + 1 + files.length > (editModel.value?.max_reference_images ?? 0))
         throw new Error('参考图数量超过模型上限，原图也占一个名额。')
       for (const file of files) {
-        const item = await uploadReferenceImage(file)
+        const prepared = await prepareImageFile(file)
+        assertOwner()
+        if (selectedId.value !== parentId) return
+        const item = await uploadReferenceImage(prepared)
         assertOwner()
         if (selectedId.value !== parentId) return
         includeReference(item)

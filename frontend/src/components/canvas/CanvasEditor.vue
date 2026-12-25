@@ -14,6 +14,7 @@ import {
   connect,
   generationInputs,
   freePosition,
+  MAX_IMAGE_BYTES,
   MAX_NODES,
   moveReferenceLeft,
   newNode,
@@ -23,6 +24,7 @@ import {
 } from '@/lib/canvas/model'
 import { useCanvasSession } from '@/lib/canvas/session'
 import { downloadBlob, exportProject } from '@/lib/canvas/storage'
+import { imageAccept, prepareImageFile } from '@/lib/image-import'
 import { downloadObjectUrl } from '@/lib/image-download'
 import { defaultGenerationSize } from '@/lib/generation-sizes'
 import type { AppliedStyle } from '@/lib/style-card'
@@ -71,7 +73,8 @@ async function importImages(files: FileList | File[], position?: { x: number; y:
   importing.value = true
   try {
     for (const [i, file] of Array.from(files).entries()) {
-      await session.addImage(file, file.name, {
+      const prepared = await prepareImageFile(file, MAX_IMAGE_BYTES)
+      await session.addImage(prepared, prepared.name, {
         x: origin.x + i * 310,
         y: origin.y,
       }, target?.type === 'generation' ? target.id : undefined)
@@ -501,7 +504,7 @@ onBeforeRouteUpdate(leave)
     <input
       ref="imageInput"
       type="file"
-      accept="image/png,image/jpeg,image/webp"
+      :accept="imageAccept"
       multiple
       hidden
       @change="

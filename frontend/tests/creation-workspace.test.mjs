@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
+import * as imageImport from '../src/lib/image-import.ts'
 import * as canvas from '../src/lib/canvas/model.ts'
 import * as fromGeneration from '../src/lib/canvas/from-generation.ts'
 import * as presets from '../src/lib/creation-presets.ts'
@@ -29,6 +30,7 @@ function setup({ storage = new Map(), storageFailure = false, create, upload, so
     vue: { ref, computed: getter => ({ get value() { return getter() } }), watch: (_, callback) => watchers.push(callback), onBeforeUnmount: () => {} },
     'vue-router': { useRouter: () => ({ push: async () => {} }) },
     '@/lib/api': api,
+    '@/lib/image-import': imageImport,
     '@/lib/artworks': { fetchArtworkPage: async (path, params) => {
       calls.history.push({ path, params: normalize(params) })
       return historyPage ? historyPage(params) : { items: [], total: 0, page: params.page, page_size: 100 }
@@ -212,6 +214,16 @@ test('multi-image edits keep the parent first across response loss, reload, conf
   restored.app.includeReference({ id: 'unrelated' })
   await restored.app.retryRevision({ job_id: 'child', status: 'failed', model: 'm', size: 'auto', prompt: '重试' })
   assert.deepEqual(restored.calls.posts[1].request.reference_image_ids, ids)
+})
+
+test('switching accounts while reading an edit reference prevents the upload', async () => {
+  const { app, calls, authState } = setup()
+  const file = new File([Uint8Array.of(0xff, 0xd8, 0xff)], 'edit.jpg', { type: 'image/jpeg' })
+  const pending = app.addReferences([file])
+  authState.sessionId = 'other'
+  await pending
+  assert.equal(calls.uploads, 0)
+  assert.equal(app.editReferences.value.length, 0)
 })
 
 test('the parent uses one reference slot and duplicate parent content prevents submission', async () => {

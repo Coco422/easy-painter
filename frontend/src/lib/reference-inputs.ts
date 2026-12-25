@@ -1,3 +1,6 @@
+import { isImageFile } from './image-import.ts'
+export { imageAccept } from './image-import.ts'
+
 export function referenceLabel(index: number) {
   const n = index + 1
   const digits = '〇一二三四五六七八九'
@@ -9,9 +12,8 @@ export function referenceLabel(index: number) {
 export const multiImageHint = '例如：保留图一的主体，参考图二的配色和光线'
 
 export function clipboardImages(data: DataTransfer | null) {
-  const files = Array.from(data?.files ?? []).filter(file => file.type.startsWith('image/'))
+  const files = Array.from(data?.files ?? []).filter(isImageFile)
   if (files.length) return files
   return Array.from(data?.items ?? [])
-    .filter(item => item.type.startsWith('image/'))
-    .map(item => item.getAsFile()).filter((file): file is File => file !== null)
+    .map(item => item.getAsFile()).filter((file): file is File => file !== null && isImageFile(file))
 }

@@ -11,7 +11,7 @@ import { confirmAction } from '@/composables/useConfirm'
 const ReferenceHistoryDrawer = defineAsyncComponent(() => import('@/components/ReferenceHistoryDrawer.vue'))
 import { useReferenceImages } from '@/composables/useReferenceImages'
 import { useAppliedStyle } from '@/composables/useAppliedStyle'
-import { clipboardImages, multiImageHint, referenceLabel } from '@/lib/reference-inputs'
+import { clipboardImages, imageAccept, multiImageHint, referenceLabel } from '@/lib/reference-inputs'
 import { ApiError } from '@/lib/api'
 import { resolveImageLayout } from '@/lib/image-layout'
 import { modelBaseCreditCost, modelCreditCost } from '@/lib/model-pricing'
@@ -260,7 +260,7 @@ function handleDragLeave(event: DragEvent) {
 
 function handleDrop(event: DragEvent) {
   isDragging.value = false
-  void handleFiles(Array.from(event.dataTransfer?.files ?? []).filter((entry) => entry.type.startsWith('image/')))
+  void handleFiles(clipboardImages(event.dataTransfer))
 }
 
 function handleReferenceFileChange(event: Event) {
@@ -423,7 +423,7 @@ function removePreset(id: string) {
           ref="fileInput"
           type="file"
           multiple
-          accept="image/png,image/jpeg,image/webp"
+          :accept="imageAccept"
           hidden
           @change="handleReferenceFileChange"
         />

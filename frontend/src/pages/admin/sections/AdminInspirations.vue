@@ -28,6 +28,8 @@ import {
   adminFetchInspirations,
   adminUpdateInspiration,
 } from '@/lib/api'
+import { imageAccept, prepareImageFile } from '@/lib/image-import'
+import { authState } from '@/lib/auth'
 import AdminCommunitySubmissions from './AdminCommunitySubmissions.vue'
 import ProtectedImage from '@/components/ProtectedImage.vue'
 import type { AdminInspirationItem } from '@/lib/types'
@@ -123,7 +125,6 @@ async function submitImport() {
   body.append('source', importForm.source.trim())
   body.append('language', 'zh')
   body.append('is_featured', String(importForm.is_featured))
-  body.append('image', importFile.value)
   if (importForm.description.trim()) body.append('description', importForm.description.trim())
   if (importForm.source_url.trim()) body.append('source_url', importForm.source_url.trim())
   if (importForm.author_name.trim()) body.append('author_name', importForm.author_name.trim())
@@ -132,6 +133,9 @@ async function submitImport() {
 
   importing.value = true
   try {
+    const token = authState.adminToken
+    body.append('image', await prepareImageFile(importFile.value))
+    if (token !== authState.adminToken) throw new Error('登录状态已变化，请重新选择图片。')
     await adminCreateInspiration(body)
     importOpen.value = false
     Object.assign(importForm, {
@@ -266,7 +270,7 @@ onMounted(load)
         <NFormItem label="来源链接"><NInput v-model:value="importForm.source_url" placeholder="可选" /></NFormItem>
         <NFormItem label="分类"><NInput v-model:value="importForm.categories" placeholder="使用逗号分隔" /></NFormItem>
         <NFormItem label="图片" required>
-          <input type="file" accept="image/png,image/jpeg,image/webp" @change="onImportFile" />
+          <input type="file" :accept="imageAccept" @change="onImportFile" />
         </NFormItem>
         <NFormItem label="首页精选"><NSwitch v-model:value="importForm.is_featured" /></NFormItem>
       </NForm>

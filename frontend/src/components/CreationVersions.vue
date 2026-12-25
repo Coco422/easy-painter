@@ -14,7 +14,7 @@ import { useMediaClock } from '@/composables/useMediaClock'
 import { resolveImageLayout } from '@/lib/image-layout'
 import { withStyle } from '@/lib/vision'
 import type { JobDetailResponse, ReferenceImageItem } from '@/lib/types'
-import { clipboardImages, multiImageHint, referenceLabel } from '@/lib/reference-inputs'
+import { clipboardImages, imageAccept, multiImageHint, referenceLabel } from '@/lib/reference-inputs'
 
 const ReferenceHistoryDrawer = defineAsyncComponent(() => import('@/components/ReferenceHistoryDrawer.vue'))
 
@@ -276,7 +276,7 @@ function stageText(job: JobDetailResponse) {
         <template v-if="editLimit > 1">
           <button type="button" :disabled="busy || editReferences.length + 1 >= editLimit" @click="picker?.click()"><Plus :size="14" />添加参考图</button>
           <button type="button" :disabled="busy" @click="drawer = true">参考图历史</button>
-          <input ref="picker" type="file" multiple hidden accept="image/png,image/jpeg,image/webp" @change="uploadFiles" />
+          <input ref="picker" type="file" multiple hidden :accept="imageAccept" @change="uploadFiles" />
           <ReferenceHistoryDrawer v-if="drawer" v-model:open="drawer" :selection="editReferences" :selection-limit="editLimit - 1" :selection-disabled="busy" @select="emit('include', $event)" @exclude="emit('exclude', $event)" />
         </template>
       </div>

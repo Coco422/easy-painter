@@ -5,6 +5,7 @@ import {
   fetchReferenceImages,
   uploadReferenceImage,
 } from '@/lib/api'
+import { prepareImageFile } from '@/lib/image-import'
 import { mediaAvailable } from '@/lib/media-state'
 import { useMediaClock } from '@/composables/useMediaClock'
 import { authState } from '@/lib/auth'
@@ -52,9 +53,11 @@ async function uploadAndSelect(file: File, confirmEvictOldest: boolean, limit: n
   }
   uploading.value = true
   pendingFilename.value = file.name
-  pendingPreviewUrl.value = URL.createObjectURL(file)
   try {
-    const item = await uploadReferenceImage(file, confirmEvictOldest)
+    const prepared = await prepareImageFile(file)
+    if (ownerToken !== authState.sessionId) throw new Error('登录状态已变化，请重新选择参考图。')
+    pendingPreviewUrl.value = URL.createObjectURL(prepared)
+    const item = await uploadReferenceImage(prepared, confirmEvictOldest)
     if (ownerToken !== authState.sessionId) throw new Error('登录状态已变化，请重新选择参考图。')
     for (const id of item.evicted_image_ids ?? []) {
       deselect(id)
